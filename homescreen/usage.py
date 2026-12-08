@@ -18,7 +18,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .model import Layout, Node
+from .model import Layout, LayoutError, Node
 
 BIOME = Path.home() / "Library/Biome/streams/restricted/App.InFocus/remote"
 MAC_EPOCH = 978307200  # 2001-01-01 in Unix time
@@ -90,20 +90,36 @@ def load(known: set[str], days: int = 30, root: Path = BIOME) -> dict[str, Any]:
 BACKGROUND_MODES = {"voip"}  # calls wake an app and keep it in memory without it being opened
 
 
-def from_memory_reports(files: list[Path], apps: dict[str, dict[str, Any]], known: set[str]) -> dict[str, Any]:
-    """apps: installed apps as installation_proxy returns them (executable name, background modes)."""
+def from_memory_reports(files: list[Path], apps: dict[str, dict[str, Any]], known: set[str],
+                        window: int = 30) -> dict[str, Any]:
+    """apps: installed apps as installation_proxy returns them (executable name, background modes).
+    Only reports from the last `window` days (counted back from the newest report) are used."""
+    import datetime as _dt
     import json as _json
     exe = {a.get("CFBundleExecutable"): b for b, a in apps.items() if a.get("CFBundleExecutable")}
     days: dict[str, set[str]] = {}
     seen: Counter = Counter()  # reports an app is in
     front: Counter = Counter()
     report_days: set[str] = set()
+    bodies = []
     for f in files:
         try:
             body = _json.loads(f.read_text(errors="ignore").split("\n", 1)[1])
         except (ValueError, IndexError):
             continue
-        day = str(body.get("date", ""))[:10] or f.name
+        bodies.append((str(body.get("date", ""))[:10] or f.name, body))
+    dated = []
+    for day, _ in bodies:
+        try:
+            dated.append(_dt.date.fromisoformat(day))
+        except ValueError:
+            pass
+    since = (max(dated) - _dt.timedelta(days=max(1, window) - 1)).isoformat() if dated else ""
+    used_files = 0
+    for day, body in bodies:
+        if since and len(day) == 10 and day[4] == "-" and day < since:
+            continue
+        used_files += 1
         report_days.add(day)
         for p in body.get("processes", []):
             b = exe.get(p.get("name"))
@@ -130,7 +146,7 @@ def from_memory_reports(files: list[Path], apps: dict[str, dict[str, Any]], know
             score //= 2
             background.append(b)
         opens[b] = max(1, score)
-    return {"ok": True, "source": "device", "days": n, "reports": len(files), "opens": opens,
+    return {"ok": True, "source": "device", "days": n, "reports": used_files, "opens": opens,
             "background": sorted(background)}
 
 
@@ -172,39 +188,141 @@ def top_apps(lay: Layout, opens: dict[str, int], n: int = 25) -> list[dict[str, 
     return [{"id": b, "name": names[b], "opens": c, "where": pos.get(b, "")} for b, c in ranked]
 
 
-# ---- optimizer --------------------------------------------------------------------------
+# ---- optimizers ------------------------------------------------------------------------
+# Two modes, both driven by how often each app is opened:
+#   optimize          keeps the pages you have (same count, same number of icons on each) and
+#                     only changes which app sits where.
+#   total_efficiency  rebuilds the pages: fills each one, merges half-empty ones, drops the ones
+#                     that empty out, adds one when needed, and can send unused apps to the
+#                     App Library.
+
+MIN_USED_APPS = 5  # below this the usage data is too thin to call an app "unused"
+
+
+def _score(n: Node, opens: dict[str, int]) -> int:
+    return sum(opens.get(c.bundle_id or c.id, 0) for c in _leaves(n))
+
+
+def _sort_folders(lay: Layout, opens: dict[str, int]) -> None:
+    """Most-opened apps onto each folder's first page."""
+    for n in list(lay.nodes.values()):
+        if n.kind == "folder":
+            lay.refold(n, sorted(_leaves(n), key=lambda c: -opens.get(c.bundle_id or c.id, 0)))
+
+
+def _as_laid_out(lay: Layout, page: list[Node]) -> bool:
+    """A page that holds more than the grid math allows (iPad widget pages). It is only valid in
+    the shape the device gave it, so it keeps its widgets in place and its number of icons."""
+    return sum(n.slots for n in page) > lay.page_slots
+
+
+def _refill(lay: Layout, pages: list[list[Node]], ranked: list[Node], keep_sizes: bool) -> list[list[Node]]:
+    """Deal ranked items (best first) onto pages in order. Widgets stay on their page.
+    keep_sizes: each page keeps the number of icons it has now; otherwise each page is filled
+    to capacity, and items left over get new pages."""
+    out: list[list[Node]] = []
+    i = 0
+    for page in pages:
+        if keep_sizes or _as_laid_out(lay, page):
+            new = []
+            for x in page:  # same shape: widgets where they were, an icon where an icon was
+                if x.kind == "widget":
+                    new.append(x)
+                elif i < len(ranked):
+                    new.append(ranked[i])
+                    i += 1
+            out.append(new)
+            continue
+        new = [x for x in page if x.kind == "widget"]
+        used = sum(x.slots for x in new)
+        while i < len(ranked) and used + ranked[i].slots <= lay.page_slots:
+            new.append(ranked[i])
+            used += ranked[i].slots
+            i += 1
+        out.append(new)
+    while i < len(ranked):
+        new, used = [], 0
+        while i < len(ranked) and used + ranked[i].slots <= lay.page_slots:
+            new.append(ranked[i])
+            used += ranked[i].slots
+            i += 1
+        out.append(new)
+    return [p for p in out if p]
+
 
 def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False) -> dict[str, Any]:
-    """Put the most-opened apps and folders on the earliest pages (row by row) and the most
-    opened apps on each folder's first page. Widgets stay on their pages; the dock and the
-    App Library aren't touched. Returns the swipe estimate before and after."""
+    """Fewest swipes without changing the shape of the Home Screen: the most-opened apps and
+    folders go to the earliest pages and the most-opened apps to each folder's first page. Every
+    page keeps the number of icons it has, no page is added or removed, widgets stay where they
+    are, and the dock and the App Library aren't touched. Returns the swipe estimate before
+    and after."""
     before = swipes(lay, opens)
-    score = lambda n: sum(opens.get(c.bundle_id or c.id, 0) for c in _leaves(n))
-    for n in list(lay.nodes.values()):  # folder contents first, so folder scores stay the same
-        if n.kind == "folder":
-            items = sorted(_leaves(n), key=lambda c: -opens.get(c.bundle_id or c.id, 0))
-            lay.refold(n, items)
+    _sort_folders(lay, opens)
     start = 1 if keep_first_page and lay.pages else 0
     lay.unpin_pages(start)
     pages = lay.pages[start:]
-    widgets = [[x for x in p if x.kind == "widget"] for p in pages]
-    movable = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -score(n))
-    out: list[list[Node]] = []
-    i = 0
-    for k in range(max(len(pages), 1)):
-        page = list(widgets[k]) if k < len(widgets) else []
-        used = sum(x.slots for x in page)
-        while i < len(movable) and used + movable[i].slots <= lay.page_slots:
-            page.append(movable[i])
-            used += movable[i].slots
-            i += 1
-        out.append(page)
-    while i < len(movable):  # anything left gets new pages
-        page, used = [], 0
-        while i < len(movable) and used + movable[i].slots <= lay.page_slots:
-            page.append(movable[i])
-            used += movable[i].slots
-            i += 1
-        out.append(page)
-    lay.pages = lay.pages[:start] + [p for p in out if p]
-    return {"swipes_before": before, "swipes_after": swipes(lay, opens)}
+    ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
+    lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=True)
+    return {"swipes_before": before, "swipes_after": swipes(lay, opens), "pages": len(lay.pages)}
+
+
+def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", fill_dock: bool = False,
+                     keep_first_page: bool = False) -> dict[str, Any]:
+    """Rebuild the pages for the fewest swipes. The most-opened apps and folders fill page 1,
+    then page 2, and so on, so half-empty pages merge and pages that empty out are removed; a
+    page is added only when the icons don't fit. Widgets stay on their pages.
+
+    unused: what to do with apps that were never opened in the usage period.
+      "keep"     they go last, on the final pages
+      "library"  they leave the Home Screen for the App Library, which removes whole pages
+    fill_dock: put the most-opened apps into free dock spots (nothing leaves the dock).
+    """
+    if unused not in ("keep", "library"):
+        raise LayoutError("unused must be 'keep' or 'library'")
+    if unused == "library" and lay.library is None:
+        raise LayoutError("this device interface doesn't expose the App Library, so unused apps can't go there")
+    before, pages_before = swipes(lay, opens), len(lay.pages)
+    _sort_folders(lay, opens)
+    start = 1 if keep_first_page and lay.pages else 0
+    lay.unpin_pages(start)
+    pages = lay.pages[start:]
+    ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
+
+    docked = 0
+    if fill_dock:
+        for n in [x for x in ranked if x.kind in ("app", "webclip") and _score(x, opens) > 0]:
+            if len(lay.dock) >= lay.dock_slots:
+                break
+            ranked.remove(n)
+            lay.dock.append(n)
+            docked += 1
+
+    to_library: list[Node] = []
+    if unused == "library":
+        known = {x.bundle_id for x in lay.nodes.values() if x.bundle_id}
+        if sum(1 for b, c in opens.items() if c > 0 and b in known) < MIN_USED_APPS:
+            raise LayoutError("not enough usage data to tell which apps are unused; "
+                              "use unused='keep', or load more usage first")
+        # pages the device laid out itself must stay full, so enough icons stay to fill them
+        need = last = 0
+        for k, page in enumerate(pages):
+            cap = (sum(1 for x in page if x.kind != "widget") if _as_laid_out(lay, page)
+                   else lay.page_slots - sum(x.slots for x in page if x.kind == "widget"))
+            need += max(cap, 0)
+            if _as_laid_out(lay, page):
+                last = need
+        idle = [x for x in ranked[last:] if x.kind in ("app", "webclip", "folder") and _score(x, opens) == 0]
+        for n in idle:
+            ranked.remove(n)
+            to_library.extend(_leaves(n))
+            if n.kind == "folder":
+                del lay.nodes[n.id]
+        lay.library.extend(to_library)
+
+    lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=False)
+    if not lay.pages:
+        lay.pages = [[]]
+    lay.tidy_pins()
+    return {"swipes_before": before, "swipes_after": swipes(lay, opens),
+            "pages_before": pages_before, "pages_after": len(lay.pages),
+            "to_app_library": [n.name for n in to_library], "added_to_dock": docked}

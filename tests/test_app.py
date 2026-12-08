@@ -145,8 +145,13 @@ def test_screen_time_reader_and_optimizer(tmp_path):
     state = [[], [mkapp("com.a.cold", "Cold")], [mkapp("com.a.never", "Never")], [mkapp("com.a.hot", "Hot"), mkapp("com.a.warm", "Warm")]]
     lay = Layout(state, library=[])
     assert usage.swipes(lay, u["opens"]) == 50 * 2 + 10 * 2
+    # Optimize keeps the pages as they are (3 pages, same number of icons each)
     res = usage.optimize(lay, u["opens"])
-    assert res["swipes_after"] == 0 and res["swipes_before"] == 120
+    assert res["swipes_before"] == 120 and res["swipes_after"] == 10 + 1 * 2
+    assert [[n.id for n in p] for p in lay.pages] == [["com.a.hot"], ["com.a.warm"], ["com.a.cold", "com.a.never"]]
+    # Total Efficiency rebuilds them: everything fits on one page
+    res = usage.total_efficiency(lay, u["opens"])
+    assert res["swipes_after"] == 0 and (res["pages_before"], res["pages_after"]) == (3, 1)
     assert [n.id for n in lay.pages[0]][:3] == ["com.a.hot", "com.a.warm", "com.a.cold"]
     assert lay.validate() == []
     assert usage.load(known, 30, tmp_path / "missing")["ok"] is False
