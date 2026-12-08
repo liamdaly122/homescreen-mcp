@@ -28,7 +28,7 @@ medium=4x2, large=4x4. place_at puts an item in an exact spot, leaving gaps; any
 that. iOS doesn't report gaps made on the device over USB, so those close on apply. Leave page 1
 and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usage keeps the
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
-adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout.
+adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout, delete_layout.
 usage_trends, optimize_check and cleanup_suggestions only report.
 set_app_type corrects an app's type for good. Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
 call icon_colors first; get_icons only for the few you can't judge."""
@@ -244,6 +244,28 @@ def import_layout(path: str) -> dict[str, Any]:
         return {"ok": True, **session().import_layout(Path(path).expanduser().read_bytes())}
     except (LayoutError, OSError) as e:
         return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
+def delete_layout(name: str) -> dict[str, Any]:
+    """Delete a saved layout by name. This removes the saved copy for good (the draft and the
+    device are untouched), so only do it when the user asks."""
+    try:
+        session().delete_layout(name)
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "deleted": name, "remaining": [x["name"] for x in session().saved_layouts()]}
+
+
+@mcp.tool()
+def snooze_optimize_suggestion(days: int = 7) -> dict[str, Any]:
+    """Hide the editor's "your usage has shifted" suggestion for this device for a number of
+    days (1 to 90). days=0 brings it back now. It does not change the layout."""
+    if not 0 <= days <= 90:
+        return {"ok": False, "error": "days must be between 0 and 90"}
+    s = session()
+    s.snooze_nudge(days)
+    return {"ok": True, "hidden_for_days": days, "showing_now": s.nudge() is not None}
 
 
 @mcp.tool()

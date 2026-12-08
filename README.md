@@ -4,7 +4,7 @@
 
 Free and open source. Runs entirely on your Mac. No account, no server, no jailbreak.
 
-This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescreen-mcp) by Jonathan Kats. It adds Total Efficiency, folders by type, saved layouts, usage numbers on the icons, a side-by-side preview, folder deletion, iOS version checks, an update check and an automated Mac app build. See [What this fork adds](#what-this-fork-adds).
+This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescreen-mcp) by Jonathan Kats. It adds Total Efficiency, folders by type, saved layouts you can export, usage numbers and trends, a side-by-side preview, Wi-Fi, a guided tour, iOS version checks and an automated Mac app build. See [What this fork adds](#what-this-fork-adds).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/app-dark.png">
@@ -13,43 +13,68 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 
 ## Features
 
-- **Mac app**: one download, nothing to install. It finds connected iPhones and iPads, and keeps a separate draft and backups for each.
-- **Drag-and-drop editor** on the device's real grid (4×6 on iPhone; iPads report their own, e.g. 5×6): real icons, widgets at their real sizes, folders (several pages each), the dock, and page add/move/delete.
-- **Gaps (empty spaces).** Drop an app on any empty spot to place it exactly there. Homescreen writes the gap to the phone and remembers it, so it survives later edits.
+### Arrange by hand
+
+- **Drag-and-drop editor** on the device's real grid (4×6 on iPhone; iPads report their own, such as 5×6), with real icons, widgets at their real sizes, folders with several pages, the dock, and pages you can add, move or delete.
+- **Gaps.** Drop an app on any empty spot to place it exactly there. Homescreen writes the gap to the phone and remembers it, so it survives later edits.
 - **Widgets keep their settings** (which script, which person, which city) through every apply.
 - **App Library that stays put.** Apps you keep only in the App Library stay there when you apply, and you can drag apps into or out of it. Most tools get this wrong ([why](#why-other-tools-dump-app-library-apps-onto-your-home-screen)).
 - **App Bank** to park apps, folders or widgets while you rearrange.
-- **Optimize: fewer swipes.** Uses up to 30 days of app usage to move your most-used apps and folders onto the earliest pages, and your most-used apps onto each folder's first page. Your pages keep their shape: same number of pages, same number of icons on each. It shows the estimated page swipes before and after. Usage comes from the device itself (no setup) or from Screen Time synced to your Mac.
-- **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages **merge** and pages that empty out are **removed**; a page is **added** only when the icons don't fit. Optionally sends apps you barely use to the App Library (you set what counts: never used, or used up to 1, 2, 3, 5 or 10 times), takes your most-used apps out of their folders so they open with one tap, and fills free dock spots with your top apps. Apps you choose to always keep are never sent away.
-- **Folders built for you, by type.** Loose apps are filed into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call: it uses the category each app declares, a table of about 250 well-known apps, and the app's name. When you rename a proposed folder or move an app to a different one, that is remembered on your Mac and used next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
-- **Create, rename and delete folders** in the editor, through MCP and from the command line. Deleting can put the apps back on the page or send them to the App Library.
-- **Side-by-side preview of every page.** Before you apply, each page is shown as it is on the device next to how it will look, with the icons that move outlined and added or removed pages marked. Show only the pages that change, or step through one page at a time. It scales down to fit an iPad's wider grid or a small window.
-- **You check before anything is kept.** Every Organize action shows your pages before and after it, and Cancel leaves the draft as it was. Total Efficiency lists the apps with no recorded use so you can untick the ones to keep. Grouping shows the proposed folders first: rename one, leave one out, or move an app to another folder.
-- **Saved layouts.** Keep the draft under a name, such as Work or Weekend, and load it back later. Apps removed since are skipped and apps installed since go to the App Library. Loading shows before and after first.
-- **Usage on every icon.** Once usage has been read, each app and folder shows how much it is used (opens from Screen Time, or days seen from the device). The usage panel also counts folder taps: the extra tap each time you open a folder to reach an app.
-- **Update check.** *⋯* › *Check for updates* tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
-- **Connect over Wi-Fi.** Turn it on once in the device menu while the cable is plugged in. After that you can read and apply without the cable, as long as the device is awake and on the same network as the Mac. It is the same switch as Finder's *Show this iPhone when on Wi-Fi*.
-- **Trends.** Each time usage is read, a reading is kept on your Mac. Trends shows which apps you use more or less, and the swipes your layout cost at each reading, with each apply marked.
-- **A nudge to optimise again.** Once a device's usage has been read, it is read again when you open its layout. If Optimize would save at least 10% and 25 swipes on an untouched layout, a banner says so. *Not now* hides it for a week, and you can turn it off.
-- **Layout files.** Export a saved layout as a `.homescreenlayout` file (it lands in Downloads) and import one on another Mac. Apps that aren't installed there are skipped when it is loaded.
-- **Clean-up ideas.** A list of the apps you installed that have no recorded use, largest first, with the storage each takes. It is only a list: Homescreen never removes an app.
-- **A guided tour on first run.** It asks what you want to do (fewer swipes, tidy folders, arrange by hand, several layouts) and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
-- **Other one-click sorts:** by color, A–Z, and A–Z inside folders.
-- **Undo/redo** for every change, multi-select, search, and swap (⌥-drop).
-- **Safe apply:**
-  1. Nothing reaches the phone until you review and apply.
-  2. Your current layout is backed up first.
-  3. The result is read back and verified.
-  4. A failed write is never blindly retried.
-  5. Any backup can be restored in one click.
-- **AI assistant (MCP):** 48 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
-- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | layouts | wifi | trends | cleanup | doctor | version | probe | ui`.
+- **Folders:** create, rename, ungroup or delete. Deleting can put the apps back on the page or send them to the App Library.
+- **Undo and redo** for every change, multi-select, search, and swap (⌥-drop).
+
+### Let it arrange for you
+
+Everything here is in the **Organize** menu. Each action shows your pages before and after, and Cancel leaves the draft as it was.
+
+<img alt="The Organize menu: Optimize, Total Efficiency, folders by type and sorts" src="docs/organize.png">
+
+- **Optimize: fewer swipes.** Moves your most-used apps and folders onto the earliest pages, and your most-used apps onto each folder's first page. Your pages keep their shape: the same number of pages, with the same number of icons on each.
+- **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages merge and empty pages are removed. Optionally it sends apps you barely use to the App Library (you choose what counts as barely used, and tick the ones to keep), takes your most-used apps out of their folders so they open with one tap, and fills free dock spots with your top apps.
+- **Folders by type.** Files loose apps into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call. You can rename a proposed folder, leave one out or move an app to another folder before anything changes, and your corrections are remembered for next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
+- **Sorts:** by color, A to Z, and A to Z inside folders.
 
 <img alt="Total Efficiency: every page before and after, side by side" src="docs/preview.png">
 
 <img alt="Group into folders by type: the proposed folders, editable before anything changes" src="docs/folders.png">
 
-The two pictures above use a made-up layout with placeholder icons.
+### Usage
+
+- **Two sources, up to 30 days.** The device itself (no setup) or Screen Time synced to your Mac. See [App usage](#use-it).
+- **A number on every icon** showing how much each app and folder is used, and a panel with the estimated swipes and folder taps for the phone and for your draft.
+- **Trends.** A reading is kept on your Mac each time usage is read. Trends shows which apps you use more or less, and the swipes your layout cost at each reading, with each apply marked.
+- **A nudge to optimise again.** If Optimize would save at least 10% and 25 swipes on a layout you haven't touched, a banner says so. *Not now* hides it for a week, and you can turn it off in Settings.
+- **Clean-up ideas.** A list of the apps with no recorded use, largest first, with the storage each takes. It is only a list: Homescreen never removes an app.
+
+<img alt="Trends: swipes at each reading, and the apps used more and less" src="docs/trends.png">
+
+### Layouts and devices
+
+- **Saved layouts.** Keep the draft under a name, such as Work or Weekend, and load it back later. Apps removed since are skipped and apps installed since go to the App Library.
+- **Layout files.** Export a saved layout as a `.homescreenlayout` file (it lands in Downloads) and import it on another Mac.
+- **Several devices.** It finds connected iPhones and iPads and keeps a separate draft, backups and history for each.
+- **Connect over Wi-Fi.** Turn it on once in the device menu while the cable is plugged in. After that you can read and apply without the cable, as long as the device is awake and on the same network as the Mac. It is the same switch as Finder's *Show this iPhone when on Wi-Fi*.
+
+### Applying safely
+
+1. Nothing reaches the phone until you review and apply.
+2. **Preview** shows every page as it is next to how it will look, with the icons that move outlined.
+3. Your current layout is backed up first.
+4. The result is read back and verified.
+5. A failed write is never blindly retried.
+6. Any backup can be restored in one click.
+
+### And the rest
+
+- **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
+- **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
+- **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
+- **AI assistant (MCP):** 50 tools so Claude (or any MCP client) can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | layouts | wifi | trends | cleanup | doctor | version | probe | ui`.
+
+<img alt="The guided tour's first screen: pick what you want to do" src="docs/tour.png">
+
+The pictures on this page use a made-up layout with placeholder icons.
 
 ## Requirements
 
@@ -76,10 +101,12 @@ homescreen ui
 ## Use it
 
 1. Open Homescreen and plug in your iPhone or iPad. Unlock it and tap **Trust** if asked.
-2. Pick the device at the top if several are connected, then click **Read**.
-3. Rearrange by hand, or use the **Organize** menu (Optimize, Total Efficiency, Group into folders by type, sorts).
+2. Pick the device at the top if several are connected, then click **Read**. On first run a short tour offers to show you around.
+3. Rearrange by hand, or use the **Organize** menu (Optimize, Total Efficiency, Group into folders by type, sorts). **Layouts** saves the draft under a name.
 4. Click **Preview** to see every page before and after, side by side.
 5. Click **Review & Apply**. It shows the same comparison, then writes the layout.
+
+Backups, Reset, Help, Settings, the tour and the update check are in the **⋯** menu at the top right.
 
 Before a big rearrangement, **unhide any hidden Home Screen pages** on the phone (long-press the Home Screen, tap the page dots). iOS doesn't report which pages are hidden, so apps could otherwise end up on a page you can't see.
 
@@ -103,6 +130,8 @@ or to Claude Desktop (`claude_desktop_config.json`):
 ```
 Then ask things like *"organize my apps by color"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
 
+The 50 tools cover what the editor does: reading and moving things, both optimizers, folders by type, saved layouts (save, load, delete, export, import), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
+
 The assistant edits a draft. You apply it in the app (`homescreen ui`, then Review & Apply) or with `homescreen apply <token>`. To let the assistant apply by itself, start the server with `HOMESCREEN_ALLOW_APPLY=1`.
 
 ## What this fork adds
@@ -118,11 +147,11 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Unused apps | Not in upstream | A **threshold** you choose, a list to untick from, and apps you can mark to **always keep** |
 | Folder taps | Not counted | Counted beside swipes; Total Efficiency can **take heavily used apps out of folders** |
 | App types | Not in upstream | About 250 known apps, plus **your corrections remembered** (`set_app_type` over MCP) |
-| Saved layouts | Not in upstream | **Save, load and delete named layouts** in the editor, over MCP and with `homescreen layouts` |
+| Saved layouts | Not in upstream | **Save, load and delete named layouts** in the editor, over MCP (`save_layout`, `load_layout`, `delete_layout`) and with `homescreen layouts` |
 | Usage in the editor | A side panel | Also a **number on each icon** |
 | Updates | Not in upstream | An **update check** against this fork's GitHub releases, off unless you ask |
 | Connection | Cable (Wi-Fi only if already set up in Finder) | A **Wi-Fi switch** in the editor, CLI and MCP |
-| Usage over time | Not in upstream | **Readings kept**, trends, and a **nudge** when re-optimising is worth it |
+| Usage over time | Not in upstream | **Readings kept**, trends, and a **nudge** when re-optimising is worth it (an assistant can check it with `optimize_check` and hide it with `snooze_optimize_suggestion`) |
 | Sharing layouts | Not in upstream | **Export and import** layout files |
 | Storage | Not in upstream | **Clean-up ideas**: unused apps by size, list only |
 | First run | Help list only | A **guided tour** shaped by what you say you want to do |
@@ -197,12 +226,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.5.0
+git tag v1.5.1
 ```
 ```bash
-git push origin v1.5.0
+git push origin v1.5.1
 ```
-The workflow runs the tests, builds `Homescreen-1.5.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.5.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.5.1.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.5.1` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

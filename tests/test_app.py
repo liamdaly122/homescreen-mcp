@@ -893,3 +893,27 @@ def test_app_endpoints_for_trends_cleanup_wifi_and_layout_files(dict_phone, tmp_
     assert op("import_layout", data="!!!").status_code == 400 and op("import_layout", data="aGVsbG8=").status_code == 400
     assert op("snooze_nudge").status_code == 200
     assert op("set_setting", key="nudge", value=False).json()["settings"]["nudge"] is False
+
+
+def test_mcp_tools_for_deleting_layouts_and_snoozing(dict_phone, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(dict_phone[0]))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    import homescreen.config as config
+    import homescreen.server as server
+    importlib.reload(config)
+    importlib.reload(server)
+    from homescreen import usage
+    run(server.read_phone())
+    names = {t.name for t in run(server.mcp.list_tools())}
+    assert {"delete_layout", "snooze_optimize_suggestion", "save_layout", "usage_trends", "wifi_connection"} <= names
+    assert server.save_layout("A")["ok"] and server.save_layout("B")["ok"]
+    assert server.delete_layout("A") == {"ok": True, "deleted": "A", "remaining": ["B"]}
+    assert server.delete_layout("A")["ok"] is False
+    s = config.session()
+    s.usage = {"ok": True, "source": "mac", "days": 30,
+               "opens": {c.bundle_id: 50 for n in s.require().pages[-1] for c in usage._leaves(n) if c.bundle_id}}
+    assert len(s.require().pages) > 1 and s.usage["opens"]
+    assert s.nudge() is not None
+    assert server.snooze_optimize_suggestion(7) == {"ok": True, "hidden_for_days": 7, "showing_now": False}
+    assert server.snooze_optimize_suggestion(0)["showing_now"] is True
+    assert server.snooze_optimize_suggestion(500)["ok"] is False
