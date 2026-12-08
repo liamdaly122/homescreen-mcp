@@ -1,12 +1,19 @@
 # Builds Homescreen.app and its DMG on a Mac runner.
 #   Push a tag like v1.2.0, or publish a release with that tag on the website
 #     -> the DMG is attached to the GitHub Release for that tag.
-#   Run it by hand (Actions > release > Run workflow) -> the DMG is a downloadable build artifact.
+#   Run it by hand (Actions > release > Run workflow)
+#     -> with a tag filled in, the DMG is attached to that tag's release;
+#        with the tag left empty, the DMG is only a downloadable build artifact.
 name: release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "V*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release to attach the DMG to (for example v1.2.0). Leave empty to only build."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -14,17 +21,22 @@ permissions:
 jobs:
   dmg:
     runs-on: macos-15   # Apple silicon
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Check the tag matches the version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.TAG != ''
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in pyproject.toml"
+          tag=$(printf '%s' "$TAG" | tr 'V' 'v')
+          if [ "v$version" != "$tag" ]; then
+            echo "::error::Tag $TAG does not match version $version in pyproject.toml"
             exit 1
           fi
       - name: Run the tests
@@ -41,14 +53,14 @@ jobs:
           path: build/Homescreen-*.dmg
           if-no-files-found: error
       - name: Publish the GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # a release made on the website already exists: add the DMG to it
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" build/Homescreen-*.dmg --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/Homescreen-*.dmg --clobber
           else
-            gh release create "$GITHUB_REF_NAME" build/Homescreen-*.dmg \
-              --title "Homescreen ${GITHUB_REF_NAME#v}" --generate-notes
+            gh release create "$TAG" build/Homescreen-*.dmg \
+              --title "Homescreen ${TAG#[vV]}" --generate-notes
           fi
