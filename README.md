@@ -174,7 +174,7 @@ git tag v1.2.0
 ```bash
 git push origin v1.2.0
 ```
-The workflow runs the tests, builds `Homescreen-1.2.0.dmg` and attaches it to a new GitHub Release. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.2.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.2.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

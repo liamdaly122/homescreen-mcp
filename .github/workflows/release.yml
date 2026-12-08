@@ -1,5 +1,6 @@
 # Builds Homescreen.app and its DMG on a Mac runner.
-#   Push a tag like v1.2.0  -> the DMG is attached to a GitHub Release for that tag.
+#   Push a tag like v1.2.0, or publish a release with that tag on the website
+#     -> the DMG is attached to the GitHub Release for that tag.
 #   Run it by hand (Actions > release > Run workflow) -> the DMG is a downloadable build artifact.
 name: release
 on:
@@ -44,5 +45,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/Homescreen-*.dmg \
-            --title "Homescreen ${GITHUB_REF_NAME#v}" --generate-notes
+          # a release made on the website already exists: add the DMG to it
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" build/Homescreen-*.dmg --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" build/Homescreen-*.dmg \
+              --title "Homescreen ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
