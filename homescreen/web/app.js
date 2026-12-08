@@ -507,6 +507,12 @@ function renderSelection() {
   $("#sel-library").disabled = V.library === null;
   $("#sel-unpin").hidden = ![...sel].some((i) => (findItem(i) || {}).pinned);
   if (document.activeElement !== $("#reach")) $("#reach").value = (V.settings && V.settings.reach) || "off";
+  // times of day come with Screen Time only
+  const untimed = V.usage && V.usage.ok && !V.usage.hours;
+  $("#when").disabled = !!untimed;
+  if (document.activeElement !== $("#when")) $("#when").value = untimed ? "all" : (V.settings && V.settings.when) || "all";
+  $("#when-note").textContent = untimed ? "Needs Screen Time from this Mac. Usage read from the device has no times of day."
+    : "Arrange for one part of your week, then save it as a layout.";
   const can = lockable();
   $("#sel-lock").hidden = !can.length;
   $("#sel-lock").textContent = can.length && can.every((it) => it.locked) ? "Unpin" : "Pin in place";
@@ -1227,6 +1233,7 @@ async function organize(name) {
   $("#organize-menu").hidden = true;
   const keep = $("#keep-first").checked;
   if (name === "total_efficiency") return totalEfficiency();
+  if (name === "focus_pages") return focusPages(keep);
   if (name === "group_types") return groupIntoFolders("types", keep);
   if (name === "group_categories") {
     const ok = await confirmBox("Group by App Store category",
@@ -1241,6 +1248,70 @@ async function organize(name) {
   }[name];
   if (step) return organizeStep(step[0], step[1], () => op(name, step[2]));
   return op(name, {});
+}
+
+// Pages for Focus modes: show how use splits across the week, arrange the pages by it, then say
+// which pages to choose for each Focus on the device (only iOS can set that).
+async function focusPages(keep) {
+  let plan;
+  try {
+    plan = await withBusy("Reading when you use each app…", () => api("/api/plan", { kind: "focus", keep_first_page: keep }));
+  } catch (e) { toast(e.message, "error"); return false; }
+  if (!plan) return false;
+  const [a, b] = plan.work_hours, hh = (h) => `${String(h).padStart(2, "0")}:00`;
+  const body = el("div");
+  body.appendChild(el("p", null, `This groups your apps by when you use them. Apps you use all week come first. Then come the apps you mostly use in work hours (weekdays ${hh(a)} to ${hh(b)}), on weekday mornings and evenings, and at weekends, each starting on a new page. Apps you hardly use go last. Grouping by time can mean a few more swipes over the whole week than Optimize gives you. The saving comes from each Focus showing fewer pages.`));
+  const slots = el("div", "wk-slots");
+  for (const sl of plan.slots) {
+    const box = el("div", "wk-slot");
+    box.append(el("b", null, sl.name), el("span", "share", `${Math.round(sl.share * 100)}% of your opens`));
+    const bar = el("div", "wk-bar"), fill = el("i");
+    fill.style.width = `${Math.round(sl.share * 100)}%`;
+    bar.appendChild(fill);
+    box.appendChild(bar);
+    const mostly = plan.groups[sl.slot] || [];
+    box.appendChild(el("span", "share", mostly.length ? `${mostly.length} mostly used then` : ""));
+    const apps = el("div", "apps");
+    for (const it of mostly.slice(0, 12)) {
+      const t = iconImg(((it.pages || []).flat()[0]) || it);
+      t.title = it.name;
+      apps.appendChild(t);
+    }
+    box.appendChild(mostly.length ? apps : el("span", "none", "No apps stand out here"));
+    slots.appendChild(box);
+  }
+  body.appendChild(slots);
+  const n = (k) => (plan.groups[k] || []).length;
+  body.appendChild(el("p", "note", `${n("always")} used all week, ${n("rest")} hardly used.` + (keep ? " Page 1 is left alone." : "") + " Pinned items stay where they are."));
+  body.appendChild(el("p", null, `Homescreen arranges the pages. You then choose which pages each Focus shows on the ${D()}, in Settings. You will get the list after this step.`));
+  const go = await modal({ title: "Pages for Focus modes", body, actions: [
+    { label: "Cancel", value: () => false },
+    { label: "Arrange the pages", primary: true, value: () => true },
+  ] });
+  if (!go) return false;
+  let report = null;
+  const kept = await organizeStep("Focus pages", "Arranging by time of use…", async () => {
+    try {
+      const v = await api("/api/op", { op: "focus_pages", args: { keep_first_page: keep } });
+      report = v.report;
+      setView(v);
+      return true;
+    } catch (e) { toast(e.message, "error"); return false; }
+  });
+  if (!kept || !report) return kept;
+  const out = el("div");
+  out.appendChild(el("p", null, `After you apply this draft, set up each Focus on the ${D()}: open Settings, then Focus, choose a Focus, and under Customise Screens pick these Home Screen pages.`));
+  const list = el("div", "focus-list");
+  const focusName = { work: "Work", home: "Personal", weekend: "A weekend Focus" };
+  for (const f of report.focus) {
+    const row = el("div");
+    row.append(el("b", null, focusName[f.slot] || f.name), el("span", null, f.show_pages.length ? `Pages ${f.show_pages.join(", ")}` : "No pages"));
+    list.appendChild(row);
+  }
+  out.appendChild(list);
+  out.appendChild(el("p", "note", "The page numbers are for this draft. If you move pages afterwards, they change. Homescreen can't switch a Focus on or choose its pages for you."));
+  await modal({ title: "Now set up your Focus modes", body: out, actions: [{ label: "Done", primary: true, value: () => true }] });
+  return true;
 }
 
 // A list of apps with a tick each. Returns the ids left ticked, or null if cancelled.
@@ -1486,7 +1557,7 @@ async function groupIntoFolders(kind, keepFirst) {
 // Saved layouts: keep the draft under a name, and load one back later (shown before and after
 // first, like every other change).
 async function showLayouts() {
-  const { layouts } = await api("/api/layouts");
+  const { layouts, others = [] } = await api("/api/layouts");
   const body = el("div");
   body.appendChild(el("p", null, `Keep an arrangement under a name, such as Work or Weekend, and switch back to it later. Layouts are saved on this Mac for this ${D()}. Loading one only changes the draft.`));
   const row = el("div", "lay-new");
@@ -1555,8 +1626,45 @@ async function showLayouts() {
     r.append(info, load, exp, del);
     list.appendChild(r);
   }
+  for (const dev of others) {
+    const sec = el("div", "lay-other");
+    sec.appendChild(el("h4", null, `From ${dev.name}`));
+    const box = el("div", "lay-list");
+    const add = (title, sub, name) => {
+      const r = el("div", "lay-row"), info = el("div", "lay-info");
+      info.append(el("b", null, title), el("span", null, sub));
+      const copy = el("button", null, "Copy here");
+      copy.title = `Arrange this ${D()} like it. The same apps go in the same places, and apps this ${D()} doesn't have are skipped.`;
+      copy.onclick = () => done({ copy: { device: dev.device, name, title: name ? `“${name}” from ${dev.name}` : `${dev.name} as it is now` } });
+      r.append(info, copy);
+      box.appendChild(r);
+    };
+    if (dev.current) add("As it is now", "Its current arrangement on this Mac", null);
+    for (const l of dev.layouts) add(l.name, [`${l.pages} page${l.pages === 1 ? "" : "s"}`, `${l.apps} apps`].join(" · "), l.name);
+    sec.appendChild(box);
+    body.appendChild(sec);
+  }
   await modal({ title: "Saved layouts", body, noEnter: true, actions: [{ label: "Close", value: () => null }] });
   if (pick && pick.again) return showLayouts();
+  if (pick && pick.copy) {
+    let rep = null;
+    const ok = await organizeStep(`Copy of ${pick.copy.title}`, "Copying the layout…", async () => {
+      try {
+        const v = await api("/api/op", { op: "copy_layout", args: { device: pick.copy.device, name: pick.copy.name } });
+        rep = v.report;
+        setView(v);
+        return true;
+      } catch (e) { toast(e.message, "error"); return false; }
+    });
+    if (ok && rep) {
+      const gone = rep.no_longer_installed.length, fresh = rep.new_since_saved.length;
+      const bits = [gone && `${gone} app${gone === 1 ? "" : "s"} not on this ${D()} skipped`,
+        fresh && `${fresh} only on this ${D()} went to the App Library`,
+        rep.reflowed && `${rep.reflowed} moved to the next page to fit this screen`].filter(Boolean);
+      if (bits.length) toast(bits.join("; "), "ok");
+    }
+    return;
+  }
   if (!pick || !pick.load) return;
   let report = null;
   const kept = await organizeStep(`Layout “${pick.load}”`, "Loading the layout…", async () => {
@@ -1758,6 +1866,8 @@ function openHelp(start) {
       ["Optimize", "Moves your most-used apps to the earliest pages. Your pages keep their shape."],
       ["Total Efficiency", "Rebuilds the pages around your usage, merging or removing pages."],
       ["Favour my thumb", "Choose the hand you hold the phone in. Optimize and Total Efficiency then put each page's most-used apps on the bottom rows, on that side. No page gains or loses an icon."],
+      ["Rank by use during", "Optimize and Total Efficiency can rank apps by one part of your week: work hours, mornings and evenings, or weekends. Arrange for one, save it as a layout, and switch when you like. Needs Screen Time from this Mac."],
+      ["Pages for Focus modes", "Groups apps onto pages by when you use them. You then choose which pages each Focus shows, in Settings on the device."],
       ["Group into folders", "Builds folders such as Social, Games and Finance. You can edit them first."],
       ["Sort", "By color, A–Z, or A–Z inside every folder."],
     ]],
@@ -1771,7 +1881,7 @@ function openHelp(start) {
       ["Preview", "Every page before and after, side by side."],
       ["Review & Apply", "Backs up the device's layout, writes yours, then checks it."],
       ["Backups", "Restore any earlier layout from the ⋯ menu."],
-      ["Layouts", "Save a draft under a name, load it later, or share it as a file."],
+      ["Layouts", "Save a draft under a name, load it later, or share it as a file. If you have read another device on this Mac, you can copy its layout here."],
       ["Wi-Fi", "Turn it on in the device menu to work without the cable."],
     ]],
     ["keys", "Shortcuts", "", [
@@ -1878,6 +1988,12 @@ $("#reach").onchange = async (e) => {
   const value = e.target.value;
   if (await op("set_setting", { key: "reach", value }))
     toast(value === "off" ? "Thumb reach is off" : `Optimize and Total Efficiency will favour your ${value === "either" ? "thumbs" : value + " thumb"}`);
+};
+$("#when").onclick = (e) => e.stopPropagation();
+$("#when").onchange = async (e) => {
+  const value = e.target.value, label = e.target.selectedOptions[0].textContent.toLowerCase();
+  if (await op("set_setting", { key: "when", value }))
+    toast(value === "all" ? "Optimize and Total Efficiency rank by the whole week" : `Optimize and Total Efficiency will rank by ${label}`);
 };
 $("#unlock-all").onclick = async (e) => {
   e.stopPropagation();

@@ -13,6 +13,7 @@ That's an estimate, good for ranking apps, which is all the optimizer needs.
 from __future__ import annotations
 
 import re
+import struct
 import time
 from collections import Counter
 from pathlib import Path
@@ -32,16 +33,58 @@ def _file_time(p: Path) -> float | None:
         return None
 
 
-def _counts(files: list[Path], known: set[str]) -> Counter:
+def _stamp_before(data: bytes, lo: int, hi: int, t0: float, t1: float) -> float | None:
+    """The nearest time before position hi in data[lo:hi]: an 8-byte little-endian double of
+    seconds since 2001 that falls between t0 and t1. Both the SEGB record header and the
+    record body carry one. Any double from 2018 to 2035 ends in the byte 0x41 after a byte
+    0xC0-0xCF, so only those places are decoded."""
+    k = hi
+    while True:
+        k = data.rfind(b"\x41", lo + 7, k)
+        if k < 0:
+            return None
+        if data[k - 1] & 0xF0 == 0xC0:
+            v = struct.unpack_from("<d", data, k - 7)[0]
+            if t0 <= v <= t1:
+                return v
+
+
+def _counts(files: list[Path], known: set[str], hours: dict[str, list[int]] | None = None) -> Counter:
+    """Times each known bundle id appears. hours, when given, is filled with the same events
+    by time of day, {bundle id: 48 counts}: hours 0-23 on weekdays, then 0-23 at weekends, in
+    this Mac's time zone. An event whose time can't be found is counted but has no hour."""
     c: Counter = Counter()
     for f in files:
-        for m in BUNDLE_RE.findall(f.read_bytes()):
-            s = m.decode("ascii", "ignore")
+        data = f.read_bytes()
+        start = _file_time(f)
+        t0 = (start - MAC_EPOCH - 86400) if start else 0.0      # records in a file follow its name's time
+        t1 = t0 + 120 * 86400
+        prev = 0
+        before: bool | None = None       # does a record's time come before its bundle id? set by the first one
+        for m in BUNDLE_RE.finditer(data):
+            s = m.group().decode("ascii", "ignore")
             # a protobuf field tag can follow the string with no separator; trim one char if needed
-            if s in known:
-                c[s] += 1
-            elif s[:-1] in known:
-                c[s[:-1]] += 1
+            b = s if s in known else s[:-1] if s[:-1] in known else None
+            if b is None:
+                continue
+            c[b] += 1
+            if hours is not None and start:
+                at = m.start()
+                v = _stamp_before(data, max(prev, at - 128), at, t0, t1) if before is not False else None
+                if before is None:
+                    before = v is not None
+                if not before:                                    # the time follows the bundle id
+                    end = min(len(data), m.end() + 64)
+                    for k in range(m.end(), end - 7):
+                        if data[k + 7] == 0x41 and data[k + 6] & 0xF0 == 0xC0:
+                            x = struct.unpack_from("<d", data, k)[0]
+                            if t0 <= x <= t1:
+                                v = x
+                                break
+                if v is not None:
+                    lt = time.localtime(v + MAC_EPOCH)
+                    hours.setdefault(b, [0] * 48)[(24 if lt.tm_wday >= 5 else 0) + lt.tm_hour] += 1
+            prev = m.end()
     return c
 
 
@@ -62,9 +105,10 @@ def load(known: set[str], days: int = 30, root: Path = BIOME) -> dict[str, Any]:
         files = [f for f in d.iterdir() if f.is_file() and (_file_time(f) or 0) >= since]
         if not files:
             continue
-        c = _counts(files, known)
+        hours: dict[str, list[int]] = {}
+        c = _counts(files, known, hours)
         if c:
-            devices.append({"id": d.name, "apps": len(c), "events": sum(c.values()), "counts": c,
+            devices.append({"id": d.name, "apps": len(c), "events": sum(c.values()), "counts": c, "hours": hours,
                             "last": max(_file_time(f) or 0 for f in files)})
     if not devices:
         return {"ok": False, "error": f"No Screen Time data from this iPhone in the last {days} days."}
@@ -77,8 +121,180 @@ def load(known: set[str], days: int = 30, root: Path = BIOME) -> dict[str, Any]:
     for d in used:
         total.update(d["counts"])
     opens = {b: max(1, round(n / 2)) for b, n in total.items()}
-    return {"ok": True, "days": days, "opens": opens,
-            "devices": [{k: d[k] for k in ("id", "apps", "events", "last")} for d in used]}
+    out = {"ok": True, "days": days, "opens": opens,
+           "devices": [{k: d[k] for k in ("id", "apps", "events", "last")} for d in used]}
+    hours: dict[str, list[int]] = {}
+    for d in used:
+        for b, h in d["hours"].items():
+            hours[b] = [x + y for x, y in zip(hours.get(b, [0] * 48), h)]
+    timed = sum(sum(h) for h in hours.values())
+    if timed >= TIMED_SHARE * sum(total.values()):      # enough events carry a time to trust the split
+        out["hours"] = hours
+    return out
+
+
+# ---- time of day ------------------------------------------------------------------------
+# Screen Time events carry a time, so usage can be split into the parts of the week a Focus
+# usually covers. The device's own memory reports can't be split this way.
+
+TIMED_SHARE = 0.6
+SLOTS = ("work", "home", "weekend")
+SLOT_NAMES = {"work": "Work hours", "home": "Mornings and evenings", "weekend": "Weekends"}
+WORK_HOURS = (9, 17)
+
+
+def _work(work: tuple[int, int] | list[int] | None) -> tuple[int, int]:
+    a, b = (int(x) for x in (work or WORK_HOURS))
+    if not 0 <= a < b <= 24:
+        raise LayoutError("work hours must be two hours of the day, start before end, such as 9 and 17")
+    return a, b
+
+
+def _slot_of(i: int, work: tuple[int, int]) -> str:
+    return "weekend" if i >= 24 else "work" if work[0] <= i < work[1] else "home"
+
+
+def has_hours(u: dict[str, Any] | None) -> bool:
+    return bool(u and u.get("ok") and u.get("hours"))
+
+
+def _need_hours(u: dict[str, Any] | None) -> dict[str, list[int]]:
+    if not has_hours(u):
+        raise LayoutError("Time of day needs Screen Time shared to this Mac (Screen Time > Share Across "
+                          "Devices on the device and the Mac). Usage read from the device itself has no times.")
+    return u["hours"]
+
+
+def slot_opens(u: dict[str, Any], work: tuple[int, int] | list[int] | None = None) -> dict[str, dict[str, int]]:
+    """Opens per part of the week: {"work": {bundle id: opens}, "home": {...}, "weekend": {...}}.
+    work: (start hour, end hour) on weekdays; the rest of a weekday is "home"."""
+    w = _work(work)
+    out: dict[str, dict[str, int]] = {k: {} for k in SLOTS}
+    for b, h in _need_hours(u).items():
+        events = {k: 0 for k in SLOTS}
+        for i, n in enumerate(h):
+            events[_slot_of(i, w)] += n
+        for k, n in events.items():
+            if n:
+                out[k][b] = max(1, round(n / 2))           # an app session is two events
+    return out
+
+
+def opens_when(u: dict[str, Any], when: str | None, work: tuple[int, int] | list[int] | None = None) -> dict[str, int]:
+    """Opens to rank apps by. when: None or 'all' for the whole week, else one of SLOTS: apps
+    are then ranked by their use in that part of the week, and use at other times only breaks
+    ties, so an app that is used at all never looks unused."""
+    opens = u["opens"]
+    if when in (None, "", "all"):
+        return opens
+    if when not in SLOTS:
+        raise LayoutError("when must be 'all', 'work', 'home' or 'weekend'")
+    part = slot_opens(u, work)[when]
+    k = max(opens.values(), default=0) + 1
+    return {b: part.get(b, 0) * k + n for b, n in opens.items()}
+
+
+def time_profile(lay: Layout, u: dict[str, Any], work: tuple[int, int] | list[int] | None = None,
+                 top: int = 8) -> dict[str, Any]:
+    """How use splits across the week: per slot its share of all opens and its most-used apps."""
+    w = _work(work)
+    parts = slot_opens(u, w)
+    names = {x.bundle_id: x.name for x in lay.nodes.values() if x.bundle_id}
+    totals = {k: sum(n for b, n in parts[k].items() if b in names) for k in SLOTS}
+    everything = sum(totals.values()) or 1
+    return {"work_hours": list(w), "slots": [
+        {"slot": k, "name": SLOT_NAMES[k], "opens": totals[k], "share": round(totals[k] / everything, 3),
+         "top": [{"id": b, "name": names[b], "opens": n}
+                 for b, n in sorted(parts[k].items(), key=lambda kv: -kv[1]) if b in names][:top]}
+        for k in SLOTS]}
+
+
+FOCUS_MIN_OPENS = 4      # fewer opens than this is too little to say when an app is used
+FOCUS_SHARE = 0.5        # an app belongs to a slot when at least half its use is there...
+FOCUS_LIFT = 1.4         # ...and that is clearly more than the slot's share of all use
+FOCUS_FOR = {"always": "every Focus", "work": "a Work Focus", "home": "a Personal Focus",
+             "weekend": "a weekend Focus", "rest": "no Focus needs it"}
+
+
+def focus_groups(lay: Layout, u: dict[str, Any], start: int = 0,
+                 work: tuple[int, int] | list[int] | None = None) -> dict[str, list[Node]]:
+    """Sort the top-level apps and folders on pages start+1 on by when they are used:
+    'always' (used across the week), one group per slot, and 'rest' (hardly used). Most-used
+    first in each. A folder counts as the sum of its apps. Changes nothing."""
+    parts = slot_opens(u, work)
+    opens = u["opens"]
+    items = [n for p in lay.pages[start:] for n in p if n.kind != "widget"]
+    per = {n.id: {k: _score(n, parts[k]) for k in SLOTS} for n in items}
+    grand = {k: sum(per[n.id][k] for n in items) for k in SLOTS}
+    everything = sum(grand.values()) or 1
+    out: dict[str, list[Node]] = {k: [] for k in ("always", *SLOTS, "rest")}
+    for n in sorted(items, key=lambda n: -_score(n, opens)):
+        mine = per[n.id]
+        t = sum(mine.values())
+        if _score(n, opens) < FOCUS_MIN_OPENS or not t:
+            out["rest"].append(n)
+            continue
+        best, lift = "always", 0.0
+        for k in SLOTS:
+            share, base = mine[k] / t, grand[k] / everything
+            if share >= FOCUS_SHARE and base and share / base >= max(FOCUS_LIFT, lift):
+                best, lift = k, share / base
+        out[best].append(n)
+    return out
+
+
+def focus_pages(lay: Layout, u: dict[str, Any], keep_first_page: bool = False,
+                work: tuple[int, int] | list[int] | None = None, reach: str | None = None) -> dict[str, Any]:
+    """Arrange the pages so a Focus can show only the ones that matter then. Apps used across
+    the week come first, then the apps used mostly in work hours, then mornings and evenings,
+    then weekends, then the hardly used. Each group starts a new page. Widgets go first, items
+    pinned in place stay where they are, and the dock and App Library aren't touched. iOS
+    decides which pages a Focus shows (Settings > Focus), so the result lists which pages suit
+    which Focus. Needs Screen Time usage, which has times."""
+    reach = _reach(reach)
+    opens = u["opens"]
+    before = swipes(lay, opens)
+    start = 1 if keep_first_page and lay.pages else 0
+    held = lay.hold(start)
+    groups = focus_groups(lay, u, start, work)
+    group_of = {n.id: k for k, items in groups.items() for n in items}
+    widgets = [n for p in lay.pages[start:] for n in p if n.kind == "widget"]
+    lay.unpin_pages(start)
+    pages: list[list[Node]] = []
+    lead = widgets
+    for k in ("always", *SLOTS, "rest"):
+        cur: list[Node] = []
+        for n in lead + groups[k]:
+            if cur and sum(x.slots for x in cur) + n.slots > lay.page_slots:
+                pages.append(cur)
+                cur = []
+            cur.append(n)
+        if cur:
+            pages.append(cur)
+            lead = []
+    if lead:                                  # only widgets on those pages
+        pages.append(lead)
+    lay.pages = lay.pages[:start] + pages or [[]]
+    lay.release(held)
+    lay.tidy_pins()
+    if reach:
+        by_reach(lay, opens, reach, start)
+    labels = []
+    for i, page in enumerate(lay.pages):
+        if i < start:
+            labels.append("always")
+            continue
+        votes = Counter(group_of[n.id] for n in page if n.id in group_of)
+        labels.append(votes.most_common(1)[0][0] if votes else "always")
+    w = _work(work)
+    show = {k: [i + 1 for i, g in enumerate(labels) if g in ("always", k)] for k in SLOTS}
+    return {"swipes_before": before, "swipes_after": swipes(lay, opens), "pages": len(lay.pages),
+            "work_hours": list(w),
+            "page_for": [{"page": i + 1, "group": g, "suits": FOCUS_FOR[g]} for i, g in enumerate(labels)],
+            "groups": {k: [n.name for n in v] for k, v in groups.items()},
+            "focus": [{"slot": k, "name": SLOT_NAMES[k], "show_pages": show[k]} for k in SLOTS],
+            "how": "On the device, open Settings > Focus, choose a Focus, and under Customise Screens "
+                   "pick the Home Screen pages listed for it. Homescreen can't set that for you."}
 
 
 # ---- usage from the device itself ----------------------------------------------------------
@@ -326,16 +542,18 @@ def by_reach(lay: Layout, opens: dict[str, int], hand: str, start: int = 0) -> i
 
 
 def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False,
-             reach: str | None = None) -> dict[str, Any]:
+             reach: str | None = None, count_with: dict[str, int] | None = None) -> dict[str, Any]:
     """Fewest swipes without changing the shape of the Home Screen: the most-opened apps and
     folders go to the earliest pages and the most-opened apps to each folder's first page. Every
     page keeps the number of icons it has, no page is added or removed, widgets stay where they
     are, and the dock and the App Library aren't touched. Items pinned in place (lay.locked)
     keep their page and their spot. reach ('left', 'right' or 'either'): on each page the
-    most-used icons also go where a thumb lands, see by_reach. Returns the swipe estimate before
-    and after."""
+    most-used icons also go where a thumb lands, see by_reach. count_with: opens to
+    estimate swipes with when `opens` is only a ranking (see opens_when). Returns the swipe
+    estimate before and after."""
     reach = _reach(reach)
-    before = swipes(lay, opens)
+    est = opens if count_with is None else count_with
+    before = swipes(lay, est)
     _sort_folders(lay, opens)
     start = 1 if keep_first_page and lay.pages else 0
     held = lay.anchors(start)
@@ -348,7 +566,7 @@ def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False,
     lay.settle(held)
     if reach:
         by_reach(lay, opens, reach, start)
-    return {"swipes_before": before, "swipes_after": swipes(lay, opens), "pages": len(lay.pages)}
+    return {"swipes_before": before, "swipes_after": swipes(lay, est), "pages": len(lay.pages)}
 
 
 def _idle(lay: Layout, pages: list[list[Node]], ranked: list[Node], opens: dict[str, int],
@@ -418,7 +636,7 @@ def free_top_apps(lay: Layout, opens: dict[str, int], start: int = 0) -> list[st
 def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", fill_dock: bool = False,
                      keep_first_page: bool = False, keep: list[str] | None = None, threshold: int = 0,
                      counts: dict[str, int] | None = None, free_folders: bool = False,
-                     reach: str | None = None) -> dict[str, Any]:
+                     reach: str | None = None, count_with: dict[str, int] | None = None) -> dict[str, Any]:
     """Rebuild the pages for the fewest swipes. The most-opened apps and folders fill page 1,
     then page 2, and so on, so half-empty pages merge and pages that empty out are removed; a
     page is added only when the icons don't fit. Widgets stay on their pages. Items pinned in
@@ -440,7 +658,8 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
         raise LayoutError("unused must be 'keep' or 'library'")
     if unused == "library" and lay.library is None:
         raise LayoutError("this device interface doesn't expose the App Library, so unused apps can't go there")
-    before, pages_before, taps_before = swipes(lay, opens), len(lay.pages), folder_taps(lay, opens)
+    est = opens if count_with is None else count_with    # opens may be a ranking, see opens_when
+    before, pages_before, taps_before = swipes(lay, est), len(lay.pages), folder_taps(lay, est)
     start = 1 if keep_first_page and lay.pages else 0
     held = lay.hold(start)          # pinned items step aside, and come back exactly where they were
     shaped = _shapes(lay, lay.pages[start:], {k - start: v for k, v in held["over"].items()})
@@ -479,8 +698,8 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
     lay.tidy_pins()
     if reach:
         by_reach(lay, opens, reach, start)
-    return {"swipes_before": before, "swipes_after": swipes(lay, opens),
+    return {"swipes_before": before, "swipes_after": swipes(lay, est),
             "pages_before": pages_before, "pages_after": len(lay.pages),
-            "folder_taps_before": taps_before, "folder_taps_after": folder_taps(lay, opens),
+            "folder_taps_before": taps_before, "folder_taps_after": folder_taps(lay, est),
             "to_app_library": [n.name for n in to_library], "added_to_dock": docked,
             "taken_out_of_folders": freed}

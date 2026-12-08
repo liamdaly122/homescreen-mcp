@@ -28,7 +28,11 @@ medium=4x2, large=4x4. place_at puts an item in an exact spot, leaving gaps; any
 that. iOS doesn't report gaps made on the device over USB, so those close on apply. Leave page 1
 and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usage keeps the
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
-adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout, delete_layout.
+adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout, delete_layout;
+other_devices and copy_layout_from_device arrange this device like another of the user's devices.
+time_of_day shows how use splits into work hours, mornings and evenings, and weekends (Screen Time
+only); the optimizers take when='work'|'home'|'weekend' to rank by one part, and focus_pages builds
+pages per part of the week for the user to attach to Focus modes in Settings.
 usage_trends, optimize_check and cleanup_suggestions only report.
 move_many moves several items in one step. "Most-used apps on page one" = optimize_by_usage (or
 total_efficiency to rebuild the pages). "Daily apps on page one, the rest in folders" =
@@ -280,6 +284,26 @@ def list_layouts() -> list[dict[str, Any]]:
 
 
 @mcp.tool()
+def other_devices() -> dict[str, Any]:
+    """The user's other devices that Homescreen has read on this Mac, each with its saved
+    layouts and whether its current arrangement is on hand. Use with copy_layout_from_device."""
+    return {"ok": True, "devices": session().other_devices()}
+
+
+@mcp.tool()
+def copy_layout_from_device(device: str, name: str | None = None) -> dict[str, Any]:
+    """Arrange this device like another one of the user's devices (ids from other_devices):
+    one of its saved layouts, or with no name its current arrangement. Apps are matched by
+    bundle id. Apps this device doesn't have are skipped (no_longer_installed), apps only this
+    device has go to the App Library, this device's widgets stay on their pages, and pages are
+    re-flowed when the other screen holds more icons. One undo step; needs diff and apply."""
+    try:
+        return {"ok": True, **session().copy_layout(device, name)}
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
 def save_layout(name: str) -> dict[str, Any]:
     """Save the current draft under a name (e.g. 'Work', 'Weekend') so it can be loaded again
     later. Saving under an existing name replaces it. Nothing is written to the device."""
@@ -422,18 +446,24 @@ async def _opens() -> dict[str, int] | str:
 
 
 @mcp.tool()
-async def optimize_by_usage(keep_first_page: bool = False, thumb: str = "off") -> dict[str, Any]:
+async def optimize_by_usage(keep_first_page: bool = False, thumb: str = "off", when: str = "all") -> dict[str, Any]:
     """Optimize: fewer swipes without changing the shape of the Home Screen. The most-used apps
     and folders move to the earliest pages and the most-used apps to each folder's first page,
     using up to 30 days of usage. The number of pages and the number of icons on each page stay
     the same; widgets, the dock and the App Library aren't touched. thumb='right', 'left' or
     'either' also puts each page's most-used icons where that thumb lands: the bottom rows, on
-    the side of the hand that holds the phone (ask which hand if you don't know). Returns the
-    estimated page swipes before and after."""
+    the side of the hand that holds the phone (ask which hand if you don't know). when='work',
+    'home' or 'weekend' ranks apps by their use in that part of the week instead of all of it
+    (see time_of_day; needs Screen Time on this Mac). Returns the estimated page swipes before
+    and after, always counted over the whole week."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
-    return _edit(lambda lay: usage.optimize(lay, opens, keep_first_page, thumb))
+    try:
+        rank = usage.opens_when(session().usage, when)
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    return _edit(lambda lay: usage.optimize(lay, rank, keep_first_page, thumb, None if rank is opens else opens))
 
 
 @mcp.tool()
@@ -482,7 +512,8 @@ def protect_apps(ids: list[str], protect: bool = True) -> dict[str, Any]:
 @mcp.tool()
 async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
                            keep_first_page: bool = False, keep: list[str] | None = None,
-                           threshold: int = 0, free_folders: bool = False, thumb: str = "off") -> dict[str, Any]:
+                           threshold: int = 0, free_folders: bool = False, thumb: str = "off",
+                           when: str = "all") -> dict[str, Any]:
     """Total Efficiency: rebuild the pages for the fewest swipes. The most-used apps and folders
     fill page 1, then page 2, and so on, so half-empty pages merge and pages that empty out are
     removed; a page is added only when the icons don't fit. Widgets stay on their pages.
@@ -493,6 +524,7 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
     see unused_apps for the unit). free_folders=True takes the most-used apps out of their
     folders, which saves the tap to open the folder. Protected apps (protect_apps) always stay.
     thumb='right', 'left' or 'either' puts each page's most-used icons where that thumb lands.
+    when='work', 'home' or 'weekend' ranks by use in that part of the week (see time_of_day).
     Returns swipes, folder taps and page counts before and after."""
     opens = await _opens()
     if isinstance(opens, str):
@@ -500,8 +532,60 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
     s = session()
     counts, _ = usage.measure(s.usage)
     keep_ids = list(keep or []) + s.protected()
-    return _edit(lambda lay: usage.total_efficiency(lay, opens, unused, fill_dock, keep_first_page, keep_ids,
-                                                    threshold, counts, free_folders, thumb))
+    try:
+        rank = usage.opens_when(s.usage, when)
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    return _edit(lambda lay: usage.total_efficiency(lay, rank, unused, fill_dock, keep_first_page, keep_ids,
+                                                    threshold, counts, free_folders, thumb,
+                                                    None if rank is opens else opens))
+
+
+async def _timed(days: int = 30) -> str | None:
+    """Make sure the loaded usage has times of day, reading Screen Time on this Mac if the
+    usage in hand (from the device's own reports) has none. An error string if it can't."""
+    s = session()
+    s.require()
+    if not usage.has_hours(s.usage):
+        had = s.usage
+        s.load_usage(days)
+        if not usage.has_hours(s.usage):
+            why = None if (s.usage or {}).get("ok") else str((s.usage or {}).get("error") or "no usage data")
+            s.usage = had if (had or {}).get("ok") else s.usage      # keep the usage that was in hand
+            return why or "Screen Time on this Mac has no times of day that could be read, so usage can't be split by time."
+    return None
+
+
+@mcp.tool()
+async def time_of_day(work_start: int = 9, work_end: int = 17) -> dict[str, Any]:
+    """How app use splits across the week: work hours (weekdays work_start to work_end), mornings
+    and evenings (the rest of a weekday) and weekends, with each part's share of all opens and
+    its most-used apps. Needs Screen Time shared to this Mac; usage from the device itself has
+    no times. Changes nothing. Use it before focus_pages, or to pick `when` for the optimizers."""
+    err = await _timed()
+    if err:
+        return {"ok": False, "error": err}
+    try:
+        s = session()
+        return {"ok": True, **usage.time_profile(s.require(), s.usage, (work_start, work_end))}
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
+async def focus_pages(keep_first_page: bool = False, work_start: int = 9, work_end: int = 17,
+                      thumb: str = "off") -> dict[str, Any]:
+    """Arrange the pages for Focus modes. Apps used across the whole week come first, then a
+    page (or more) of apps used mostly in work hours, then mornings and evenings, then weekends,
+    then the hardly used. Each group starts a new page; items pinned in place stay put; the dock
+    and App Library aren't touched. The result's `focus` lists which pages each Focus should
+    show. iOS decides that, not this tool: tell the user to set it in Settings > Focus >
+    (a Focus) > Customise Screens. Needs Screen Time shared to this Mac."""
+    err = await _timed()
+    if err:
+        return {"ok": False, "error": err}
+    s = session()
+    return _edit(lambda lay: usage.focus_pages(lay, s.usage, keep_first_page, (work_start, work_end), thumb))
 
 
 @mcp.tool()

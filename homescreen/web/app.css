@@ -672,3 +672,23 @@ body.placing #dock:hover, body.placing #bank:hover { box-shadow: 0 0 0 2px var(-
 .menu-row span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .menu-row small { color: var(--muted); font-size: 12px; line-height: 1.35; font-weight: 400; }
 .menu-row select { flex: none; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; }
+
+/* time of day and Focus pages */
+.menu-row select:disabled { opacity: .5; }
+#when { max-width: 150px; }
+.wk-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+.wk-slot { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.wk-slot b { display: block; }
+.wk-slot .share { color: var(--muted); font-size: 12px; }
+.wk-slot .wk-bar { height: 4px; border-radius: 2px; background: var(--line); margin: 8px 0; overflow: hidden; }
+.wk-slot .wk-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.wk-slot .apps { display: flex; flex-wrap: wrap; gap: 4px; }
+.wk-slot .apps .tile { width: 26px; height: 26px; border-radius: 7px; background: var(--tile); overflow: hidden; flex: none; }
+.wk-slot .apps .tile img { width: 100%; height: 100%; display: block; }
+.wk-slot .none { color: var(--muted); font-size: 12px; }
+.focus-list { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+.focus-list div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.focus-list div:last-child { border-bottom: 0; }
+.focus-list span { color: var(--muted); }
+.lay-other { margin-top: 14px; }
+.lay-other h4 { margin: 0 0 6px; font-size: 13px; }

@@ -20,8 +20,126 @@ def _confirm(msg: str) -> bool:
     return input(f"{msg} Type yes to continue: ").strip().lower() == "yes"
 
 
+async def _usage(s, source: str | None = None, timed: bool = False) -> dict:
+    """Load usage for an arranging command. source: 'mac' (Screen Time), 'device' (its own
+    reports), or None for the device first and Screen Time if that gives nothing. timed: the
+    command needs times of day, which only Screen Time has."""
+    s.require()
+    if timed or source == "mac":
+        s.load_usage()
+    elif source == "device":
+        await s.load_device_usage()
+    else:
+        try:
+            await s.load_device_usage()
+        except Exception:
+            s.usage = None
+        if not (s.usage or {}).get("ok"):
+            s.load_usage()
+    if not (s.usage or {}).get("ok"):
+        raise LayoutError((s.usage or {}).get("error") or "no usage data")
+    return s.usage
+
+
+def _work(text: str | None) -> tuple[int, int] | None:
+    if not text:
+        return None
+    try:
+        a, b = (int(x) for x in text.split("-"))
+    except ValueError:
+        raise LayoutError("--work takes two hours, such as 9-17") from None
+    return a, b
+
+
+def _changed(s) -> None:
+    d = s.require().diff()
+    for p in d.get("problems") or []:
+        print(f"problem: {p}")
+    print(f"Draft changed: {d['items_moved']} items moved, pages {d['pages_before']} -> {d['pages_after']}. "
+          "Run `homescreen preview` or `homescreen diff` to check it, `homescreen reset` to drop it.")
+
+
+async def arrange(s, args: argparse.Namespace) -> int:
+    """The Organize menu, from the terminal. Every command changes the draft only."""
+    from . import organize, usage
+    cmd = args.cmd
+    if cmd in ("optimize", "efficiency"):
+        u = await _usage(s, args.usage, timed=args.when != "all")
+        opens = u["opens"]
+        rank = usage.opens_when(u, args.when, _work(args.work))
+        real = None if rank is opens else opens
+        if cmd == "optimize":
+            r = s.edit(lambda lay: usage.optimize(lay, rank, args.keep_first_page, args.thumb, real))
+        else:
+            counts, _ = usage.measure(u)
+            r = s.edit(lambda lay: usage.total_efficiency(
+                lay, rank, "library" if args.unused_to_library else "keep", args.fill_dock, args.keep_first_page,
+                s.protected(), args.threshold, counts, args.free_folders, args.thumb, real))
+            if r["to_app_library"]:
+                print(f"to the App Library: {', '.join(r['to_app_library'])}")
+            if r["taken_out_of_folders"]:
+                print(f"taken out of folders: {', '.join(r['taken_out_of_folders'])}")
+            if r["added_to_dock"]:
+                print(f"added to the dock: {r['added_to_dock']}")
+        print(f"estimated swipes over {u['days']} days: {r['swipes_before']} -> {r['swipes_after']}")
+    elif cmd == "sort":
+        keep = not args.all_pages
+        if args.by == "alpha":
+            s.edit(lambda lay: organize.alphabetical(lay, keep))
+        elif args.by == "color":
+            colors = await s.icon_colors()
+            s.edit(lambda lay: organize.by_color(lay, colors, keep))
+        else:
+            s.edit(lambda lay: organize.sort_folder_contents(lay))
+    elif cmd == "group":
+        keep = not args.all_pages
+        if args.by == "types":
+            types = await s.app_types()
+            groups = lambda lay: organize.type_groups(lay, types, keep)  # noqa: E731
+        else:
+            lay = s.require()
+            cats = organize.fetch_categories([n.id for p in lay.pages for n in p if n.kind == "app"],
+                                             DATA / "categories.json")
+            groups = lambda lay: organize.category_groups(lay, cats, keep)
+        if args.dry_run:
+            _print(groups(s.require()))
+            return 0
+        s.edit(lambda lay: organize.into_folders(lay, groups(lay), keep, compact=True))
+    elif cmd == "tidy":
+        s.edit(lambda lay: lay.drop_empty())
+    elif cmd == "times":
+        u = await _usage(s, timed=True)
+        t = usage.time_profile(s.require(), u, _work(args.work))
+        a, b = t["work_hours"]
+        print(f"work hours: weekdays {a:02d}:00 to {b:02d}:00")
+        for x in t["slots"]:
+            print(f"{x['name']:<22} {x['share'] * 100:3.0f}% of opens   "
+                  + ", ".join(f"{a['name']} ({a['opens']})" for a in x["top"][:6]))
+        return 0
+    elif cmd == "focus":
+        u = await _usage(s, timed=True)
+        r = s.edit(lambda lay: usage.focus_pages(lay, u, not args.all_pages, _work(args.work), args.thumb))
+        for x in r["page_for"]:
+            print(f"page {x['page']}: {x['suits']}")
+        for f in r["focus"]:
+            print(f"{f['name']}: show pages {', '.join(map(str, f['show_pages'])) or 'none'}")
+        print(r["how"])
+    _changed(s)
+    return 0
+
+
+ARRANGE = ("optimize", "efficiency", "sort", "group", "tidy", "times", "focus")
+
+
 async def run(args: argparse.Namespace) -> int:
     s = session()
+    if args.cmd in ARRANGE:
+        return await arrange(s, args)
+    if args.cmd == "reset":
+        s.require()
+        s.reset()
+        print("Draft reset to the layout as it was read.")
+        return 0
     if args.cmd == "read":
         _print(await s.read())
     elif args.cmd == "show":
@@ -84,6 +202,17 @@ async def run(args: argparse.Namespace) -> int:
         elif args.action == "import":
             from pathlib import Path
             _print(s.import_layout(Path(args.name).expanduser().read_bytes()))
+        elif args.action == "devices":
+            _print(s.other_devices())
+        elif args.action == "copy":
+            r = s.copy_layout(args.device, args.name)
+            if r["no_longer_installed"]:
+                print(f"not on this device, skipped: {', '.join(r['no_longer_installed'])}")
+            if r["new_since_saved"]:
+                print(f"only on this device, sent to the App Library or the last page: {', '.join(r['new_since_saved'])}")
+            if r["reflowed"]:
+                print(f"{r['reflowed']} items moved on a page to fit this screen")
+            _changed(s)
     elif args.cmd == "wifi":
         if not hasattr(s.source, "wifi"):
             print("this source has no Wi-Fi switch")
@@ -197,6 +326,39 @@ def main() -> None:
     sub.add_parser("doctor", help="check this device and iOS version against Homescreen (read-only)")
     v = sub.add_parser("version", help="print the version")
     v.add_argument("--check", action="store_true", help="also ask GitHub whether a newer release exists")
+    def usage_opts(x, timed=True):
+        x.add_argument("--thumb", choices=["off", "left", "right", "either"], default="off",
+                       help="also put each page's most-used apps on the bottom rows, on the side of this hand")
+        if timed:
+            x.add_argument("--work", metavar="9-17", help="work hours on weekdays (default 9-17)")
+
+    for name, text in (("optimize", "most-used apps onto the earliest pages; the pages keep their shape"),
+                       ("efficiency", "Total Efficiency: rebuild the pages for the fewest swipes")):
+        o = sub.add_parser(name, help=text)
+        o.add_argument("--keep-first-page", action="store_true", help="leave page 1 alone")
+        o.add_argument("--when", choices=["all", "work", "home", "weekend"], default="all",
+                       help="rank by use in one part of the week (needs Screen Time on this Mac)")
+        o.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
+        usage_opts(o)
+        if name == "efficiency":
+            o.add_argument("--unused-to-library", action="store_true", help="send unused apps to the App Library")
+            o.add_argument("--threshold", type=int, default=0, help="unused means used at most this many times")
+            o.add_argument("--fill-dock", action="store_true", help="put the most-used apps into free dock spots")
+            o.add_argument("--free-folders", action="store_true", help="take the most-used apps out of their folders")
+    so = sub.add_parser("sort", help="sort the pages A-Z or by icon color, or the apps inside every folder")
+    so.add_argument("by", choices=["alpha", "color", "folders"])
+    so.add_argument("--all-pages", action="store_true", help="include page 1 (left alone by default)")
+    gr = sub.add_parser("group", help="group loose apps into folders by type or App Store category")
+    gr.add_argument("by", choices=["types", "categories"])
+    gr.add_argument("--all-pages", action="store_true", help="include page 1 (left alone by default)")
+    gr.add_argument("--dry-run", action="store_true", help="print the folders it would make and change nothing")
+    sub.add_parser("tidy", help="remove empty pages and folders")
+    sub.add_parser("reset", help="drop the draft's changes and go back to the layout as read")
+    tm = sub.add_parser("times", help="how app use splits across work hours, evenings and weekends")
+    tm.add_argument("--work", metavar="9-17", help="work hours on weekdays (default 9-17)")
+    fo = sub.add_parser("focus", help="arrange pages by time of use, to attach to Focus modes on the device")
+    fo.add_argument("--all-pages", action="store_true", help="include page 1 (left alone by default)")
+    usage_opts(fo)
     ly = sub.add_parser("layouts", help="save the draft under a name, or load a saved layout into the draft")
     ls = ly.add_subparsers(dest="action", required=True)
     ls.add_parser("list")
@@ -206,6 +368,10 @@ def main() -> None:
     ex.add_argument("name")
     ex.add_argument("path", nargs="?", help="file or folder (default: Downloads)")
     ls.add_parser("import", help="add a layout file to the saved layouts").add_argument("name", metavar="file")
+    ls.add_parser("devices", help="your other devices on this Mac, with their saved layouts")
+    cp = ls.add_parser("copy", help="arrange this device like another one: a saved layout of its, or its current arrangement")
+    cp.add_argument("device", help="device id from `homescreen layouts devices`")
+    cp.add_argument("name", nargs="?", help="one of its saved layouts (default: its current arrangement)")
     wf = sub.add_parser("wifi", help="let the device connect without the cable (pair by cable first)")
     wf.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
     sub.add_parser("trends", help="how usage and swipes changed between readings")

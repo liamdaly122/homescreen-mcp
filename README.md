@@ -35,6 +35,8 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **Folders by type.** Files loose apps into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call. You can rename a proposed folder, leave one out or move an app to another folder before anything changes, and your corrections are remembered for next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
 - **Sorts:** by color, A to Z, and A to Z inside folders.
 - **Favour my thumb.** Choose *Right hand*, *Left hand* or *Either hand* in the Organize menu. Optimize and Total Efficiency then put the most-used apps on each page in the bottom rows, on the side you hold the phone. Apps stay on the same pages, so the swipe count is the same. Widgets and pinned items do not move.
+- **Rank by part of the week.** Screen Time records when each app is opened, so Optimize and Total Efficiency can rank by *Work hours*, *Mornings and evenings* or *Weekends* in place of the whole week. Arrange for one, save it as a layout, and switch when it suits you.
+- **Pages for Focus modes.** Groups your apps onto pages by when you use them: all week first, then work hours, then mornings and evenings, then weekends. It then lists which pages to pick for each Focus. You choose those pages yourself on the device, in Settings > Focus > Customise Screens. Homescreen cannot set that.
 - **Pin in place.** Click an app or folder and choose *Pin in place*. Every action in this menu then leaves it on its page, in its exact spot, and Total Efficiency never sends it to the App Library. Pins are remembered for each device, and you can still drag a pinned item yourself.
 
 <img alt="Total Efficiency: every page before and after, side by side" src="docs/preview.png">
@@ -54,6 +56,7 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 ### Layouts and devices
 
 - **Saved layouts.** Keep the draft under a name, such as Work or Weekend, and load it back later. Apps removed since are skipped and apps installed since go to the App Library.
+- **Copy from another device.** If you have read your iPad and your iPhone on this Mac, the Layouts window offers each one's saved layouts and current arrangement to the other. The same apps go in the same places. Apps the device does not have are skipped, apps only it has go to the App Library, its own widgets stay on their pages, and icons that do not fit a smaller screen move on to the next page.
 - **Layout files.** Export a saved layout as a `.homescreenlayout` file (it lands in Downloads) and import it on another Mac.
 - **Several devices.** It finds connected iPhones and iPads and keeps a separate draft, backups and history for each.
 - **Connect over Wi-Fi.** Turn it on once in the device menu while the cable is plugged in. After that you can read and apply without the cable, as long as the device is awake and on the same network as the Mac. It is the same switch as Finder's *Show this iPhone when on Wi-Fi*.
@@ -72,8 +75,22 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
 - **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
 - **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
-- **AI assistant (MCP):** 52 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
-- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`.
+- **AI assistant (MCP):** 56 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | reset | optimize | efficiency | sort | group | tidy | times | focus | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`. The Organize menu is all there, so a full run is three commands:
+
+  ```bash
+  homescreen read
+  ```
+
+  ```bash
+  homescreen optimize --thumb right
+  ```
+
+  ```bash
+  homescreen diff
+  ```
+
+  `homescreen diff` prints the token that `homescreen apply <token>` needs. `homescreen efficiency --unused-to-library`, `homescreen sort alpha`, `homescreen group types`, `homescreen focus` and `homescreen layouts copy <device>` work the same way, and `homescreen reset` drops the draft's changes.
 
 <img alt="The guided tour's first screen: pick what you want to do" src="docs/tour.png">
 
@@ -140,7 +157,7 @@ With the app instead of the Python package, use `/Applications/Homescreen.app/Co
 
 Then ask things like *"put my apps in alphabetical order"*, *"organize my apps by color"*, *"daily apps on page one, the rest in folders"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
 
-The 52 tools cover what the editor does: reading and moving things (one at a time or several at once), pinning items in place, both optimizers, folders by type, saved layouts (save, load, delete, export, import), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
+The 56 tools cover what the editor does: reading and moving things (one at a time or several at once), pinning items in place, both optimizers, usage by time of day and pages for Focus modes, folders by type, saved layouts (save, load, delete, export, import, copy from another device), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
 
 The assistant edits a draft. You apply it in the app (`homescreen ui`, then Review & Apply) or with `homescreen apply <token>`. To let the assistant apply by itself, start the server with `HOMESCREEN_ALLOW_APPLY=1`.
 
@@ -157,10 +174,13 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Organize actions | Change the draft at once | **Show the result first**, with Cancel; an unused-apps checklist; an editable list of proposed folders |
 | Unused apps | Not in upstream | A **threshold** you choose, a list to untick from, and apps you can mark to **always keep** |
 | Thumb reach | Not available | **Favour my thumb**: the most-used apps on each page go to the bottom rows on your holding side (`thumb` on `optimize_by_usage` and `total_efficiency` over MCP) |
+| Time of day | Not available | **Rank by work hours, evenings or weekends** (`when` on both optimizers), and **Pages for Focus modes** (`time_of_day`, `focus_pages`, `homescreen times`, `homescreen focus`) |
 | Keeping things put | "Leave page 1 alone" only | **Pin any app or folder in place** on any page; both optimizers, the sorts and grouping work around it (`pin_in_place` over MCP, `homescreen pin`) |
 | Folder taps | Not counted | Counted beside swipes; Total Efficiency can **take heavily used apps out of folders** |
 | App types | Not in upstream | About 250 known apps, plus **your corrections remembered** (`set_app_type` over MCP) |
 | Saved layouts | Not in upstream | **Save, load and delete named layouts** in the editor, over MCP (`save_layout`, `load_layout`, `delete_layout`) and with `homescreen layouts` |
+| Between devices | Not available | **Arrange one device like another** (`other_devices`, `copy_layout_from_device`, `homescreen layouts copy`), re-flowed when the screens differ |
+| Command line | Read, apply, restore | **The whole Organize menu**: `optimize`, `efficiency`, `sort`, `group`, `tidy`, `focus`, `reset` |
 | Usage in the editor | A side panel | Also a **number on each icon** |
 | Updates | Not in upstream | An **update check** against this fork's GitHub releases, off unless you ask |
 | Connection | Cable (Wi-Fi only if already set up in Finder) | A **Wi-Fi switch** in the editor, CLI and MCP |
@@ -227,6 +247,8 @@ Data (drafts, backups, icon cache) lives in `~/Library/Application Support/homes
 - **iPad support is new.** The grid, dock size and folder size come from the device (an iPad Air 13" reports 5×6, a 26-app dock and 16 per folder page), and arranging through MCP or the CLI works (tested on iPadOS 26.6.2). The editor draws the iPad's grid. iPad widget sizes don't map onto the icon grid like iPhone ones, so a widget page is only accepted when it keeps the shape iPadOS gave it. Optimize and Total Efficiency respect that: on such a page they only swap which apps sit in the icon spots.
 - **Other iPhone grids, including iPhone Duo.** Nothing in Homescreen assumes 4×6 any more: the grid, dock and folder sizes all come from what the device reports, so an iPhone with a different grid is laid out on its own grid. This has not been tested on an iPhone Duo. If it keeps a separate layout for each of its screens, Homescreen only sees the one SpringBoard reports over USB. Run `homescreen doctor` on one and please open an issue with the output.
 - **Usage data decides what counts as "unused".** Total Efficiency only offers to send unused apps to the App Library when at least five apps have recorded use, and it never deletes anything: the apps stay installed and the step can be undone.
+- **Time of day needs Screen Time on the Mac.** Only Screen Time shared to this Mac records when an app was opened; usage read from the device itself does not. The times are read from Apple's undocumented Screen Time files, and hours follow this Mac's time zone. If the times can't be found, the time-of-day choices say so and everything else carries on with the whole week's usage.
+- **A Focus is set up on the device.** Homescreen arranges the pages and tells you which to pick; iOS has no way for a Mac to choose a Focus's pages.
 - A few system apps that iOS never shows on the Home Screen are listed in `NEVER_ON_HOME_SCREEN` (`homescreen/device.py`). If a write reports one under `added_by_ios`, add it there.
 
 ## Development

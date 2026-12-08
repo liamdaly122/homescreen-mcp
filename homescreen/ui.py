@@ -85,6 +85,7 @@ def _usage_view(lay: Layout) -> dict[str, Any] | None:
             "taps_original": usage.folder_taps(src, opens), "taps_now": usage.folder_taps(lay, opens),
             # per app, in a unit that means something: opens (Screen Time) or days seen (device)
             "potential": session().potential(),
+            "hours": usage.has_hours(u),      # times of day known (Screen Time only)
             "unit": unit, "counts": {b: c for b, c in counts.items() if c > 0 and b in lay.nodes},
             "rank": {b: i for i, (b, _) in enumerate(sorted(opens.items(), key=lambda kv: -kv[1]), 1) if b in lay.nodes}}
 
@@ -211,6 +212,20 @@ async def _ensure_usage(s: Any) -> dict[str, int]:
     return s.usage["opens"]
 
 
+async def _ensure_hours(s: Any) -> dict[str, Any]:
+    """Usage with times of day. Only Screen Time on this Mac has them, so it is read when the
+    usage in hand came from the device; if it can't be, the usage in hand is kept."""
+    if not usage.has_hours(s.usage):
+        had = s.usage
+        await asyncio.to_thread(s.load_usage)
+        if not usage.has_hours(s.usage):
+            why = (s.usage or {}).get("error") if not (s.usage or {}).get("ok") else None
+            s.usage = had if (had or {}).get("ok") else s.usage
+            raise LayoutError(why or "Screen Time on this Mac has no times of day that could be read, "
+                              "so usage can't be split by time.")
+    return s.usage
+
+
 async def post_plan(request: Request) -> Response:
     """What an Organize action would do, for the person to check and edit first. Changes nothing.
     kind 'unused': the apps Total Efficiency would send to the App Library.
@@ -233,6 +248,12 @@ async def post_plan(request: Request) -> Response:
                 out.append(d)
             return JSONResponse({"items": out, "unit": unit, "days": s.usage.get("days"),
                                  "protected": len(s.protected()), "view": view()})
+        if kind == "focus":          # how use splits across the week, and which apps go where
+            await _ensure_hours(s)
+            start = 1 if keep and lay.pages else 0
+            groups = usage.focus_groups(lay, s.usage, start, body.get("work"))
+            return JSONResponse({**usage.time_profile(lay, s.usage, body.get("work")),
+                                 "groups": {k: [_item(n, lay) for n in v] for k, v in groups.items()}})
         if kind == "types":
             async with _device_lock:
                 types = await s.app_types()
@@ -305,7 +326,8 @@ async def get_layouts(request: Request) -> Response:
     if (bad := _guard(request)):
         return bad
     s = session()
-    return JSONResponse({"layouts": s.saved_layouts() if s.device_id else []})
+    return JSONResponse({"layouts": s.saved_layouts() if s.device_id else [],
+                         "others": s.other_devices() if s.device_id else []})
 
 
 _update: dict[str, Any] | None = None  # the last answer, so a launch asks GitHub at most once
@@ -367,15 +389,29 @@ async def post_op(request: Request) -> Response:
         elif name in ("optimize_usage", "total_efficiency"):
             opens = await _ensure_usage(s)
             reach = args.get("reach", s.settings().get("reach", "off"))    # thumb reach, as set in the menu
+            when = args.get("when")              # part of the week to rank by; the menu's choice by default
+            if when is None:
+                when = s.settings().get("when", "all") if usage.has_hours(s.usage) else "all"
+            rank = usage.opens_when(s.usage, when, args.get("work"))
+            real = None if rank is opens else opens
             if name == "optimize_usage":
-                s.edit(lambda lay: usage.optimize(lay, opens, args.get("keep_first_page", False), reach))
+                s.edit(lambda lay: usage.optimize(lay, rank, args.get("keep_first_page", False), reach, real))
             else:
                 counts, _ = usage.measure(s.usage)
                 keep_ids = list(args.get("keep") or []) + s.protected()
                 s.edit(lambda lay: usage.total_efficiency(
-                    lay, opens, args.get("unused", "keep"), bool(args.get("fill_dock")),
+                    lay, rank, args.get("unused", "keep"), bool(args.get("fill_dock")),
                     args.get("keep_first_page", False), keep_ids, int(args.get("threshold", 0)), counts,
-                    bool(args.get("free_folders")), reach))
+                    bool(args.get("free_folders")), reach, real))
+        elif name == "focus_pages":
+            await _ensure_hours(s)
+            reach = args.get("reach", s.settings().get("reach", "off"))
+            report = s.edit(lambda lay: usage.focus_pages(lay, s.usage, bool(args.get("keep_first_page")),
+                                                          args.get("work"), reach))
+            return JSONResponse({**view(), "report": report})
+        elif name == "copy_layout":
+            report = s.copy_layout(str(args.get("device", "")), str(args.get("name") or "") or None)
+            return JSONResponse({**view(), "report": report})
         elif name == "save_layout":
             s.save_layout(str(args.get("name", "")))
         elif name == "load_layout":
@@ -413,6 +449,10 @@ async def post_op(request: Request) -> Response:
             elif key == "reach":         # which hand holds the phone, for thumb reach
                 if value not in ("off", "left", "right", "either"):
                     raise LayoutError("thumb reach must be off, left, right or either")
+                s.set_setting(key, value)
+            elif key == "when":          # part of the week Optimize and Total Efficiency rank by
+                if value not in ("all", *usage.SLOTS):
+                    raise LayoutError("when must be all, work, home or weekend")
                 s.set_setting(key, value)
             elif key == "tour_goals":   # what the person said they want from the app, for the tour
                 s.set_setting(key, [g for g in ("swipes", "tidy", "hand", "layouts") if g in (value or [])])

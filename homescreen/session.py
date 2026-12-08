@@ -132,6 +132,45 @@ def _safe(s: str) -> str:
     return "".join(c if c.isalnum() or c in "-._" else "_" for c in s)
 
 
+def reflow(lay: Layout) -> int:
+    """Make an arrangement made for a larger screen fit this one. Dock items past the dock's
+    size go to the front of page 1, and icons that don't fit on a page move to the front of
+    the next, in order, with a new last page if needed. Widgets stay on their page. Returns how
+    many items moved."""
+    def front(page: list[Node]) -> int:
+        return next((i for i, n in enumerate(page) if n.kind != "widget"), len(page))
+
+    moved = 0
+    extra = lay.dock[lay.dock_slots:]
+    if extra:
+        del lay.dock[lay.dock_slots:]
+        if not lay.pages:
+            lay.pages.append([])
+        i = front(lay.pages[0])
+        lay.pages[0][i:i] = extra
+        moved += len(extra)
+    carry: list[Node] = []
+    k = 0
+    while k < len(lay.pages):
+        page = lay.pages[k]
+        if carry:
+            i = front(page)
+            page[i:i] = carry
+            carry = []
+        while sum(n.slots for n in page) > lay.page_slots and lay.place(page)[1]:
+            j = next((i for i in range(len(page) - 1, -1, -1) if page[i].kind != "widget"), None)
+            if j is None:
+                break
+            n = page.pop(j)
+            lay.pins.pop(n.id, None)
+            carry.insert(0, n)
+            moved += 1
+        k += 1
+        if carry and k == len(lay.pages):
+            lay.pages.append([])
+    return moved
+
+
 class Session:
     def __init__(self, source: Source, data_dir: str | Path, device: str | None = None):
         """device: keep this session's draft per device (the app switches between devices);
@@ -180,7 +219,7 @@ class Session:
         return self.dir / "settings.json"
 
     def settings(self) -> dict[str, Any]:
-        return {"auto_update_check": False, "tour_done": False, "nudge": True, "reach": "off", **self._json_file(self.settings_path, {})}
+        return {"auto_update_check": False, "tour_done": False, "nudge": True, "reach": "off", "when": "all", **self._json_file(self.settings_path, {})}
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
         s = self.settings()
@@ -271,8 +310,12 @@ class Session:
         return self._dev_dir("layouts") / f"{_safe(name)}.plist"
 
     def saved_layouts(self) -> list[dict[str, Any]]:
+        return self._layouts_in(self._dev_dir("layouts"))
+
+    @staticmethod
+    def _layouts_in(folder: Path) -> list[dict[str, Any]]:
         out = []
-        for f in sorted(self._dev_dir("layouts").glob("*.plist")):
+        for f in sorted(folder.glob("*.plist")):
             try:
                 blob = plistlib.loads(f.read_bytes())
             except Exception:
@@ -289,7 +332,8 @@ class Session:
             raise LayoutError("empty the App Bank first: a saved layout has to place every item")
         mem = {memory_key(n): lay.pins[n.id] for p in lay.pages for n in p if n.id in lay.pins and memory_key(n)}
         blob: dict[str, Any] = {"name": name.strip(), "saved": dt.datetime.now().isoformat(timespec="minutes"),
-                                "state": lay.to_state(), "pins": mem}
+                                "state": lay.to_state(), "pins": mem, "grid": self.grid.to_dict(),
+                                "model": (self.info or {}).get("ProductType") or ""}
         if lay.library is not None:
             blob["library"] = lay.to_library()
         self._layout_file(name).write_bytes(plistlib.dumps(blob, fmt=plistlib.FMT_BINARY))
@@ -344,6 +388,9 @@ class Session:
                 "pins": {str(k): int(v) for k, v in (blob.get("pins") or {}).items()}}
         if isinstance(blob.get("library"), list):
             keep["library"] = blob["library"]
+        if isinstance(blob.get("grid"), dict):
+            keep["grid"] = {str(k): int(v) for k, v in blob["grid"].items() if isinstance(v, int)}
+        keep["model"] = str(blob.get("model") or "")
         self._layout_file(final).write_bytes(plistlib.dumps(keep, fmt=plistlib.FMT_BINARY))
         theirs, mine = blob.get("grid") or {}, self.grid.to_dict()
         return {"name": final, "pages": len(blob["state"]) - 1,
@@ -363,10 +410,77 @@ class Session:
         f = self._layout_file(name)
         if not f.exists():
             raise LayoutError(f"no saved layout named {name!r}")
-        blob = plistlib.loads(f.read_bytes())
+        return self._arrange_like(plistlib.loads(f.read_bytes()), name)
+
+    # ---- layouts from your other devices ---------------------------------------------
+    # Every device keeps its own saved layouts and draft on this Mac. One device can be
+    # arranged like another: apps are matched by bundle id, apps this device doesn't have are
+    # skipped, apps only this device has go to the App Library, this device's widgets stay on
+    # their pages, and pages are re-flowed when the other screen holds more icons.
+
+    def _other_key(self, device: str) -> str:
+        key = _safe(str(device or ""))
+        if not key.strip(".") or key == _safe(self.device_id or "unknown"):
+            raise LayoutError("choose one of your other devices")
+        return key
+
+    def _other_draft(self, key: str) -> dict[str, Any] | None:
+        for f in (self.dir / "drafts" / f"{key}.plist", self.dir / "draft.plist"):
+            try:
+                blob = plistlib.loads(f.read_bytes()) if f.exists() else None
+            except Exception:
+                blob = None
+            if blob and _safe(str(blob.get("device") or "")) == key and isinstance(blob.get("state"), list):
+                return blob
+        return None
+
+    def other_devices(self) -> list[dict[str, Any]]:
+        """Other devices with something to copy: their saved layouts, and their current draft."""
+        mine = _safe(self.device_id or "unknown")
+        keys = {d.name for d in (self.dir / "layouts").glob("*") if d.is_dir()}
+        keys |= {f.stem for f in (self.dir / "drafts").glob("*.plist")}
+        try:
+            shared = plistlib.loads((self.dir / "draft.plist").read_bytes()).get("device")
+            keys.add(_safe(str(shared or "")))
+        except Exception:
+            pass
+        out = []
+        for key in sorted(keys - {mine, "", "unknown", "unselected"}):
+            draft = self._other_draft(key)
+            info = (draft or {}).get("info") or {}
+            layouts = self._layouts_in(self.dir / "layouts" / key)
+            if draft or layouts:
+                out.append({"device": key, "name": info.get("DeviceName") or key, "model": info.get("ProductType") or "",
+                            "current": bool(draft), "layouts": layouts})
+        return out
+
+    def copy_layout(self, device: str, name: str | None = None) -> dict[str, Any]:
+        """Arrange the draft like another device: one of its saved layouts, or (no name) the
+        arrangement in its draft. One undoable step; nothing is written until apply."""
+        key = self._other_key(device)
+        if name:
+            f = self.dir / "layouts" / key / f"{_safe(name.strip())}.plist"
+            if not f.exists():
+                raise LayoutError(f"that device has no saved layout named {name!r}")
+            blob = plistlib.loads(f.read_bytes())
+            label = str(blob.get("name") or name)
+        else:
+            draft = self._other_draft(key)
+            if draft is None:
+                raise LayoutError("that device has no arrangement on this Mac yet; read it first")
+            blob = {"state": draft["state"], "library": draft.get("library"), "grid": draft.get("grid"), "pins": {}}
+            label = str((draft.get("info") or {}).get("DeviceName") or "the other device")
+        return {**self._arrange_like(blob, label, foreign=True), "from_device": key}
+
+    def _arrange_like(self, blob: dict[str, Any], name: str, foreign: bool = False) -> dict[str, Any]:
+        lay = self.require()
         if lay.bank:
             raise LayoutError("empty the App Bank first")
+        theirs = blob.get("grid") if isinstance(blob.get("grid"), dict) else None
+        other_grid = bool(theirs) and any(theirs.get(k) != self.grid.to_dict().get(k) for k in ("cols", "rows"))
         saved = Layout(blob["state"], library=blob.get("library"), grid=self.grid)
+        # where this device's widgets sit now: a layout from another device can't place them
+        widget_at = {n.id: (k, i) for k, p in enumerate(lay.pages) for i, n in enumerate(p) if n.kind == "widget"}
         # what exists now: every app, web clip and widget in the draft, with its current data
         here = {n.id: n for n in lay.nodes.values() if n.kind in ("app", "webclip", "widget", "other")}
         used: set[str] = set()
@@ -403,6 +517,13 @@ class Session:
             self.layout = Layout(state if len(state) > 1 else state + [[]], source=lay.source, library=library,
                                  source_library=lay.source_library, source_pins=lay.source_pins, grid=lay.grid)
             now = self.layout
+            if foreign:                              # this device's widgets keep their page and place
+                for n in sorted((x for x in extra_other if x.id in widget_at), key=lambda x: widget_at[x.id]):
+                    k, i = widget_at[n.id]
+                    while len(now.pages) <= k:
+                        now.pages.append([])
+                    now.pages[k].insert(min(i, len(now.pages[k])), now._wrap(Layout._unwrap(n), "new"))
+                extra_other = [x for x in extra_other if x.id not in widget_at]
             tail: list[Node] | None = None          # not in the saved layout: new pages at the end
             for n in extra_other + extra_apps:
                 node = now._wrap(Layout._unwrap(n), "new")
@@ -411,7 +532,11 @@ class Session:
                     now.pages.append(tail)
                 tail.append(node)
             now.pages = [p for p in now.pages if p] or [[]]
-            node_pins(now, {k: int(v) for k, v in (blob.get("pins") or {}).items()}, by_memory=True)
+            if not other_grid:                       # gaps only mean something on the same grid
+                node_pins(now, {k: int(v) for k, v in (blob.get("pins") or {}).items()}, by_memory=True)
+            moved = reflow(now)
+            now.pages = [p for p in now.pages if p] or [[]]
+            now.tidy_pins()
             problems = now.validate()
         except Exception:
             self._load_snap(before)
@@ -421,7 +546,8 @@ class Session:
         self._redo.clear()
         self._save_draft()
         return {"name": blob.get("name", name), "pages": len(now.pages), "no_longer_installed": sorted(set(gone)),
-                "new_since_saved": sorted(n.name for n in new), "problems": problems}
+                "new_since_saved": sorted(n.name for n in new if not (foreign and n.kind == "widget")),
+                "other_grid": other_grid, "reflowed": moved, "problems": problems}
 
     # ---- app types ----------------------------------------------------------------
 

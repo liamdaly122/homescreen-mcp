@@ -210,7 +210,7 @@ window.Tour = (() => {
       if (has("tidy")) picks.push("group_types");
       s.push({ menu: true, target: () => [$("#organize-menu")], side: "left",
         title: all ? "Three worth knowing" : has("swipes") && has("tidy") ? "The ones for you" : has("swipes") ? "Two ways to cut swipes" : "Folders made for you",
-        body: [has("swipes") && "Optimize moves your most-used apps to the earliest pages and keeps your pages the same shape. Total Efficiency goes further and merges or removes pages. Set Favour my thumb to the hand you hold the phone in, and both also put your top apps on the bottom rows, on that side.",
+        body: [has("swipes") && "Optimize moves your most-used apps to the earliest pages and keeps your pages the same shape. Total Efficiency goes further and merges or removes pages. Set Favour my thumb to the hand you hold the phone in, and both also put your top apps on the bottom rows, on that side. Pages for Focus modes groups apps by when you use them, for a Work or Personal Focus.",
           has("tidy") && "Group into folders by type builds folders such as Social, Games and Finance, and lets you edit them first.",
           "Each one shows your pages before and after, and Cancel leaves everything as it was."].filter(Boolean).join(" "),
         enter: () => { $("#organize-menu").hidden = false; for (const p of picks) { const b = $(`#organize-menu [data-op=${p}]`); if (b) b.classList.add("tour-glow"); } },
