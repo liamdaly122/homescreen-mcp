@@ -136,7 +136,9 @@ Before a big rearrangement, **unhide any hidden Home Screen pages** on the phone
 
 ## Let an AI assistant arrange it
 
-Add the MCP server to Claude Code. With the app, use **Device › Copy MCP Setup Command** and paste it in Terminal. It points at the engine inside the app:
+**Claude Desktop, the quick way:** download `Homescreen-<version>.mcpb` from [Releases](https://github.com/liamdaly122/homescreen-mcp/releases). In Claude Desktop on the Mac, open Settings › Extensions and drag the file in, or use Advanced settings › Install extension. It needs the Homescreen app installed, because it starts the engine inside the app. If the app is not in Applications, set its location in the extension's settings.
+
+**Claude Code:** add the MCP server. With the app, use **Device › Copy MCP Setup Command** and paste it in Terminal. It points at the engine inside the app:
 ```bash
 claude mcp add homescreen -- /Applications/Homescreen.app/Contents/Resources/engine/engine mcp
 ```

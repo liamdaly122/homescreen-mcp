@@ -416,3 +416,29 @@ def test_time_of_week_through_the_editor_and_the_assistant(tmp_path, monkeypatch
     r = server.copy_layout_from_device("fixture-pad")
     assert r["ok"] and r["problems"] == [] and len(s.require().pages[0]) == 20
     assert server.copy_layout_from_device("nobody")["ok"] is False
+
+
+def test_the_claude_desktop_extension_builds(tmp_path):
+    import importlib.util
+    import json
+    import zipfile
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("make_mcpb", root / "macapp" / "make_mcpb.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from homescreen import __version__, server
+    out = mod.build(tmp_path)
+    assert out.name == f"Homescreen-{__version__}.mcpb"
+    with zipfile.ZipFile(out) as z:
+        assert sorted(z.namelist()) == ["LICENSE", "icon.png", "manifest.json", "server/homescreen-mcp.sh"]
+        m = json.loads(z.read("manifest.json"))
+        script = z.getinfo("server/homescreen-mcp.sh")
+        assert (script.external_attr >> 16) & 0o111 and z.read(script).startswith(b"#!/bin/sh")
+        assert z.read("icon.png")[:4] == b"\x89PNG"
+    for key in ("manifest_version", "name", "version", "description", "author", "server"):
+        assert m[key]
+    assert m["version"] == __version__ and m["compatibility"]["platforms"] == ["darwin"]
+    assert m["server"]["entry_point"] == "server/homescreen-mcp.sh"
+    assert m["server"]["mcp_config"]["args"][0] == "${__dirname}/server/homescreen-mcp.sh"
+    assert {t["name"] for t in m["tools"]} == {t.name for t in run(server.mcp.list_tools())}
+    assert all(t["description"] and "\n" not in t["description"] for t in m["tools"])

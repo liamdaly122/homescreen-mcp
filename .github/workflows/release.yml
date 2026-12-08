@@ -1,4 +1,4 @@
-# Builds Homescreen.app and its DMG on a Mac runner.
+# Builds Homescreen.app, its DMG and the Claude Desktop extension (.mcpb) on a Mac runner.
 #   Push a tag like v1.2.0, or publish a release with that tag on the website
 #     -> the DMG is attached to the GitHub Release for that tag.
 #   Run it by hand (Actions > release > Run workflow)
@@ -47,20 +47,24 @@ jobs:
         env:
           HOMESCREEN_BUILD_VENV: ${{ runner.temp }}/buildvenv
         run: macapp/build.sh
+      - name: Build the Claude Desktop extension
+        run: python macapp/make_mcpb.py build
       - uses: actions/upload-artifact@v6
         with:
           name: Homescreen-dmg
-          path: build/Homescreen-*.dmg
+          path: |
+            build/Homescreen-*.dmg
+            build/Homescreen-*.mcpb
           if-no-files-found: error
       - name: Publish the GitHub Release
         if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # a release made on the website already exists: add the DMG to it
+          # a release made on the website already exists: add the files to it
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/Homescreen-*.dmg --clobber
+            gh release upload "$TAG" build/Homescreen-*.dmg build/Homescreen-*.mcpb --clobber
           else
-            gh release create "$TAG" build/Homescreen-*.dmg \
+            gh release create "$TAG" build/Homescreen-*.dmg build/Homescreen-*.mcpb \
               --title "Homescreen ${TAG#[vV]}" --generate-notes
           fi
