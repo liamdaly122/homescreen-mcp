@@ -90,7 +90,8 @@ window.Tour = (() => {
       const count = el("span", "tour-count");
       const upd = (last) => {
         const n = plan().length;
-        count.textContent = goals.size ? `${n} steps, about ${n < 7 ? "a minute" : "two minutes"}` : `Full tour: ${n} steps, about two minutes`;
+        const mins = n <= 8 ? "a minute" : n <= 13 ? "two minutes" : "three minutes";
+        count.textContent = goals.size ? `${n} steps, about ${mins}` : `Full tour: ${n} steps, about ${mins}`;
         art.show(last && goals.has(last) ? last : [...goals].pop() || "jumble");
       };
       for (const g of GOALS) {
@@ -173,7 +174,7 @@ window.Tour = (() => {
       task: { text: "Drag any icon to a new spot", done: () => V.history.undo > base } });
     s.push({ target: () => [$("#undo"), $("#redo")], side: "bottom", open: true,
       title: "Nothing is ever lost",
-      body: "Undo goes back as far as you like, and Reset returns to the layout as it was read. ⌘Z works too.",
+      body: "Undo goes back as far as you like, and ⌘Z works too. Reset, in the ⋯ menu, returns to the layout as it was read.",
       task: { text: "Click Undo to put that icon back", when: () => V.history.undo > 0, done: () => V.history.undo < base } });
     if (has("hand")) {
       s.push({ target: () => [$("#pages .item.folder") || $("#pages .item")], side: "right",
@@ -188,7 +189,10 @@ window.Tour = (() => {
     }
     if (has("swipes")) s.push({ target: () => [$("#usage")], side: "left",
       title: "See what you really use",
-      body: `Read your app usage from the ${dev()} or from Screen Time. You'll get a number on every icon and a count of the swipes your layout costs you.` });
+      body: `Read your app usage from the ${dev()} or from Screen Time. You'll get a number on every icon and a count of the swipes your layout costs you.` },
+      { target: () => [$(".usage-actions.more") || $("#usage")], side: "left",
+        title: "It keeps track over time",
+        body: "Each reading is kept on this Mac. Trends shows which apps you use more or less. Clean-up ideas lists the apps you never open, with the storage each takes. When running Optimize again would save a good number of swipes, a banner tells you." });
     if (has("swipes") || has("tidy")) {
       s.push({ target: () => [$("#organize-btn")], side: "bottom", open: true,
         title: "Let Homescreen do the work",
@@ -208,7 +212,15 @@ window.Tour = (() => {
     }
     if (has("layouts")) s.push({ target: () => [$("#layouts-btn")], side: "bottom",
       title: "Keep more than one arrangement",
-      body: "Save the draft under a name, such as Work or Weekend, and load it back whenever you like." });
+      body: "Save the draft under a name, such as Work or Weekend, and load it back whenever you like. Export one as a file to use it on another Mac." });
+    if (all || goals.has("layouts")) s.push({ target: () => [$("#device-btn")], side: "bottom",
+      title: "More than one device, and no cable",
+      body: "Each iPhone or iPad keeps its own draft, backups and saved layouts. Open this menu to switch between them. Turn on Wi-Fi here once while the cable is plugged in, and after that you can read and apply without it." });
+    s.push({ target: () => [$("#more-btn"), $("#more-menu")], side: "left",
+      title: "Everything else is in here",
+      body: "Backups of every layout you have applied, Reset, Help, Settings, the update check and this tour.",
+      enter: () => { $("#more-menu").hidden = false; },
+      leave: () => { $("#more-menu").hidden = true; } });
     s.push({ target: () => [$("#compare"), $("#review")], side: "top",
       title: "You decide when it's real",
       body: `Preview shows every page before and after, side by side. Review & Apply backs up the ${dev()}'s current layout, writes yours, then reads it back to check.` });
