@@ -24,10 +24,10 @@ jobs:
     env:
       TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG || github.ref }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Check the tag matches the version
@@ -47,7 +47,7 @@ jobs:
         env:
           HOMESCREEN_BUILD_VENV: ${{ runner.temp }}/buildvenv
         run: macapp/build.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Homescreen-dmg
           path: build/Homescreen-*.dmg
