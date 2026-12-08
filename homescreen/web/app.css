@@ -697,3 +697,30 @@ body.placing #dock:hover, body.placing #bank:hover { box-shadow: 0 0 0 2px var(-
 .focus-list span { color: var(--muted); }
 .lay-other { margin-top: 14px; }
 .lay-other h4 { margin: 0 0 6px; font-size: 13px; }
+
+/* ---- motion and feel ---- */
+.item, .widget, .lib-row { -webkit-user-select: none; user-select: none; }
+.item .tile { will-change: transform; }
+.item:active .tile { transform: scale(.94); transition-duration: .08s; }
+.item.selected .tile, .item.ins-onto .tile { transition: transform .15s, box-shadow .15s, outline-color .12s; }
+.widget { transition: box-shadow .15s, transform .15s; }
+.widget:active { transform: scale(.985); }
+.widget.dragging, .lib-row.dragging { opacity: .35; }
+.item.dragging .tile { transform: scale(.9); }
+.lib-row { transition: background .12s; }
+.slot { transition: background .12s, outline-color .12s; }
+body.is-dragging .grid .slot { outline: 1px dashed var(--line); outline-offset: -6px; border-radius: 14px; }
+body.is-dragging .item:hover .tile { transform: none; box-shadow: none; }
+.page.drop-zone, .add-page.drop-zone, .bank.drop-zone, .lib-list.drop-zone, .fpage.drop-zone { transition: border-color .12s, background .12s; }
+.item.ins-before::before, .item.ins-after::before { border-radius: 2px; animation: ins-in .12s ease-out both; }
+@keyframes ins-in { from { opacity: 0; transform: scaleY(.6); } }
+.drag-chip { position: fixed; left: -400px; top: -400px; padding: 7px 14px; border-radius: 99px; background: var(--accent); color: #fff;
+  font-weight: 600; font-size: 13px; box-shadow: 0 6px 18px rgba(0,0,0,.25); white-space: nowrap; }
+.busy { animation: fade-in .18s ease-out both; -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+.drawer:not([hidden]) { animation: drawer-in .22s cubic-bezier(.2,.9,.3,1) both; }
+@keyframes drawer-in { from { opacity: 0; transform: translateX(14px); } }
+#board, .lib-list, .folder-pages, #modal-body { overscroll-behavior: contain; }
+@media (prefers-reduced-motion: reduce) {
+  .item .tile, .widget, .slot, .lib-row { transition: none; }
+  .busy, .drawer:not([hidden]), .item.ins-before::before, .item.ins-after::before { animation: none; }
+}

@@ -36,36 +36,63 @@ async function api(path, body) {
   return data;
 }
 
-async function op(name, args = {}, quiet = false) {
-  try {
-    setView(await api("/api/op", { op: name, args }));
-    return true;
-  } catch (e) {
-    if (!quiet) toast(e.message, "error");
-    return false;
-  }
+// Edits run one after another, in the order they were made, so a quick second action can
+// never be answered before the first and leave an older picture on screen.
+let opChain = Promise.resolve();
+function op(name, args = {}, quiet = false) {
+  const run = async () => {
+    try {
+      setView(await api("/api/op", { op: name, args }));
+      return true;
+    } catch (e) {
+      if (!quiet) toast(e.message, "error");
+      return false;
+    }
+  };
+  const next = opChain.then(run, run);
+  opChain = next.catch(() => {});
+  return next;
 }
 
+// The "working" veil only appears when something takes long enough to notice, so quick actions
+// don't flash the whole window.
+let busyDepth = 0, busyTimer = null;
 async function withBusy(text, fn) {
   $("#busy-text").textContent = text;
-  $("#busy").hidden = false;
-  try { return await fn(); } finally { $("#busy").hidden = true; }
+  if (!busyDepth++) busyTimer = setTimeout(() => { $("#busy").hidden = false; }, 220);
+  try { return await fn(); } finally {
+    if (!--busyDepth) { clearTimeout(busyTimer); $("#busy").hidden = true; }
+  }
 }
 
 // ---- helpers ---------------------------------------------------------------------------
 
+// Icon pictures are kept between redraws. A redraw rebuilds the board, and a fresh <img> is
+// blank for a frame even when the file is cached, which made every icon blink on every click.
+// While the board is being drawn (drawing > 0) the picture already on screen is moved into the
+// new tile. Anything drawn elsewhere (dialogs, previews) gets its own picture.
+const ICONS = new Map();        // "class|icon id" -> { img, turn } | "missing"
+let drawing = 0, turn = 0;
 function iconImg(item, cls) {
   const wrap = el("div", cls || "tile");
-  if (item.icon) {
-    const img = new Image();
-    img.loading = "lazy";
-    img.alt = "";
-    img.src = "/icon?id=" + encodeURIComponent(item.icon);
-    img.onerror = () => { img.remove(); fallback(wrap, item.name); };
-    wrap.appendChild(img);
-  } else {
-    fallback(wrap, item.name);
+  if (!item.icon) { fallback(wrap, item.name); return wrap; }
+  const key = (cls || "tile") + "|" + item.icon;
+  const had = ICONS.get(key);
+  if (had === "missing") { fallback(wrap, item.name); return wrap; }
+  if (drawing && had && had.turn !== turn) {
+    had.turn = turn;
+    had.img.onerror = () => { had.img.remove(); ICONS.set(key, "missing"); fallback(wrap, item.name); };
+    wrap.appendChild(had.img);
+    return wrap;
   }
+  const img = new Image();
+  img.decoding = "sync";
+  img.alt = "";
+  img.draggable = false;
+  img.src = "/icon?id=" + encodeURIComponent(item.icon);
+  img.onerror = () => { img.remove(); ICONS.set(key, "missing"); fallback(wrap, item.name); };
+  wrap.appendChild(img);
+  if (drawing && !had) ICONS.set(key, { img, turn });
   return wrap;
 }
 
@@ -162,7 +189,61 @@ function setView(v) {
   render();
 }
 
+// ---- motion ------------------------------------------------------------------------------
+// A redraw replaces the board's nodes, so on its own everything jumps. Around each redraw the
+// place of every item is measured before and after, and each one glides from where it was to
+// where it is now. It measures what is on screen, so a redraw in the middle of a glide carries
+// on from there. Skipped when the system asks for less motion.
+const calm = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+const MOVERS = "#dock [data-id], #pages [data-id], #bank [data-id], #folder-pages [data-id]";
+
+function measure() {
+  const at = new Map();
+  if (calm.matches || document.hidden || $("#board").hidden) return at;
+  for (const n of document.querySelectorAll(MOVERS)) {
+    const r = n.getBoundingClientRect();
+    if (r.width) at.set(n.dataset.id, r);
+  }
+  return at;
+}
+
+function glide(was) {
+  if (!was.size) return;
+  const vh = window.innerHeight, vw = window.innerWidth;
+  for (const n of document.querySelectorAll(MOVERS)) {
+    const r = n.getBoundingClientRect(), b = was.get(n.dataset.id);
+    if (!r.width) continue;
+    const seen = r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+    if (!b) {
+      if (seen) n.animate([{ opacity: 0, transform: "scale(.82)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(.2,.9,.3,1.2)" });
+      continue;
+    }
+    const dx = b.left - r.left, dy = b.top - r.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+    if (!seen && !(b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw)) continue;   // never in view
+    const far = Math.min(1, Math.hypot(dx, dy) / 900);
+    n.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 2 }, { transform: "none", zIndex: 2 }],
+      { duration: 240 + 140 * far, easing: "cubic-bezier(.22,.9,.3,1)" });
+  }
+}
+
 function render() {
+  const was = measure();
+  drawing++;
+  turn++;
+  try { draw(); } finally { drawing--; }
+  glide(was);
+}
+
+// Selecting something changes no positions, so only the highlight and the selection bar are
+// updated: the board is left alone.
+function paintSelection() {
+  for (const n of document.querySelectorAll("#dock [data-id], #pages [data-id], #bank [data-id], #folder-pages [data-id], #library [data-id]"))
+    n.classList.toggle("selected", sel.has(n.dataset.id));
+  renderSelection();
+}
+
+function draw() {
   const loaded = V && V.loaded;
   $("#empty").hidden = loaded;
   $("#board").hidden = !loaded;
@@ -547,18 +628,37 @@ function onItemClick(e, item) {
   if (e.metaKey || e.ctrlKey || e.shiftKey) {
     if (item.kind === "widget") return;
     sel.has(item.id) ? sel.delete(item.id) : sel.add(item.id);
-    render();
+    paintSelection();
     return;
   }
   if (item.kind === "folder") { openFolder = item.id; sel.clear(); render(); return; }
   if (sel.size && !sel.has(item.id)) sel.clear();
   sel.has(item.id) ? sel.delete(item.id) : sel.add(item.id);
-  render();
+  paintSelection();
 }
 
+// The drop highlight. dragover fires many times a second, so the page is only touched when the
+// highlighted place actually changes.
+let marked = null, markedAs = "";
+function setMark(node, cls) {
+  if (marked === node && markedAs === cls) return;
+  clearMarks();
+  node.classList.add(cls);
+  marked = node;
+  markedAs = cls;
+}
 function clearMarks() {
-  document.querySelectorAll(".ins-before,.ins-after,.ins-onto,.drop-zone,.drop-cell").forEach((n) =>
-    n.classList.remove("ins-before", "ins-after", "ins-onto", "drop-zone", "drop-cell"));
+  if (marked) marked.classList.remove(markedAs);
+  marked = null;
+  markedAs = "";
+}
+// A drop redraws the board, which removes the node being dragged, and then the browser may never
+// send its dragend. So every drop and dragend, wherever it lands, tidies up afterwards.
+for (const ev of ["drop", "dragend"]) document.addEventListener(ev, () => setTimeout(() => { drag = null; dragDone(); }, 0), true);
+function dragDone() {
+  clearMarks();
+  document.body.classList.remove("is-dragging");
+  document.querySelectorAll(".dragging").forEach((n) => n.classList.remove("dragging"));
 }
 
 function zoneOf(e, node, item) {
@@ -575,16 +675,25 @@ function wireDrag(node, item, ctx) {
     drag = { ids };
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", ids.join(","));
-    requestAnimationFrame(() => node.classList.add("dragging"));
+    if (ids.length > 1) {        // several at once: say how many under the pointer
+      const chip = el("div", "drag-chip", `${ids.length} items`);
+      document.body.appendChild(chip);
+      e.dataTransfer.setDragImage(chip, 14, 14);
+      setTimeout(() => chip.remove(), 0);
+    }
+    requestAnimationFrame(() => {
+      if (!drag) return;
+      document.body.classList.add("is-dragging");
+      for (const n of document.querySelectorAll("[data-id]")) if (ids.includes(n.dataset.id)) n.classList.add("dragging");
+    });
   });
-  node.addEventListener("dragend", () => { node.classList.remove("dragging"); drag = null; clearMarks(); });
+  node.addEventListener("dragend", () => { drag = null; dragDone(); });
   if (ctx.target === "library") return; // library rows aren't insertion points
   node.addEventListener("dragover", (e) => {
     if (!drag) return;
     e.preventDefault();
     e.stopPropagation();
-    clearMarks();
-    node.classList.add("ins-" + zoneOf(e, node, item));
+    setMark(node, "ins-" + zoneOf(e, node, item));
   });
   node.addEventListener("drop", (e) => {
     if (!drag) return;
@@ -611,10 +720,9 @@ function wireSlot(slot, page, cell) {
     if (!drag || drag.ids.length !== 1) return;
     e.preventDefault();
     e.stopPropagation();
-    clearMarks();
-    slot.classList.add("drop-cell");
+    setMark(slot, "drop-cell");
   });
-  slot.addEventListener("dragleave", () => slot.classList.remove("drop-cell"));
+  slot.addEventListener("dragleave", () => { if (marked === slot) clearMarks(); });
   slot.addEventListener("drop", (e) => {
     if (!drag || drag.ids.length !== 1) return;
     e.preventDefault();
@@ -629,10 +737,9 @@ function wireZone(node, ctx) {
   node.addEventListener("dragover", (e) => {
     if (!drag) return;
     e.preventDefault();
-    clearMarks();
-    node.classList.add("drop-zone");
+    setMark(node, "drop-zone");
   });
-  node.addEventListener("dragleave", (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove("drop-zone"); });
+  node.addEventListener("dragleave", (e) => { if (!node.contains(e.relatedTarget) && marked === node) clearMarks(); });
   node.addEventListener("drop", (e) => {
     if (!drag) return;
     e.preventDefault();
@@ -724,7 +831,7 @@ let boxed = false;      // a box was just drawn: the click that ends it must not
     if (box) box.remove();
     document.body.classList.remove("boxing");
     start = box = keep = last = null;
-    if (drew) { boxed = true; setTimeout(() => { boxed = false; }, 0); render(); }
+    if (drew) { boxed = true; setTimeout(() => { boxed = false; }, 0); paintSelection(); }
   };
   const move = (e) => { last = { x: e.clientX, y: e.clientY }; draw(); };
   board.addEventListener("mousedown", (e) => {
@@ -884,6 +991,7 @@ async function selectDevice(udid, quiet) {
 // ---- top-level actions ----------------------------------------------------------------
 
 async function readDevice() {
+  for (const [k, v] of ICONS) if (v === "missing") ICONS.delete(k);    // try those icons again
   if (V && V.loaded && (V.diff.items_moved || V.history.undo)) {
     if (!(await confirmBox("Read again?", `This replaces your unapplied changes with what's on the ${D()} now.`, "Read", true))) return;
   }
@@ -2018,7 +2126,7 @@ $("#search").oninput = (e) => { query = e.target.value.trim().toLowerCase(); ren
 $("#sel-folder").onclick = newFolderFromSelection;
 $("#sel-library").onclick = selectionToLibrary;
 $("#sel-unpin").onclick = () => op("unpin", { ids: [...sel] }).then((ok) => ok && (sel.clear(), render()));
-$("#sel-clear").onclick = () => { sel.clear(); render(); };
+$("#sel-clear").onclick = () => { sel.clear(); paintSelection(); };
 $("#sel-lock").onclick = async () => {
   const can = lockable();
   if (!can.length) return;
@@ -2076,7 +2184,7 @@ $("#folder-delete").onclick = async () => {
   }
 };
 $("#board").addEventListener("click", (e) => {
-  if (!e.target.closest(".item, .widget, button") && sel.size) { sel.clear(); render(); }
+  if (!e.target.closest(".item, .widget, button") && sel.size) { sel.clear(); paintSelection(); }
 });
 document.addEventListener("keydown", (e) => {
   if (e.target.matches("input") || !$("#modal").hidden) return;
