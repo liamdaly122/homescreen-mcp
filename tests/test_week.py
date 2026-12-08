@@ -547,3 +547,42 @@ async def _ready(s, opens):
     s.require()
     s.usage = {"ok": True, "source": "mac", "days": 30, "opens": opens}
     return s.usage
+
+
+# ---- the device changed between read and apply -------------------------------------------------
+
+def test_apply_takes_on_app_library_changes_and_explains_any_other(tmp_path):
+    a, lib = _apps("a", 8), _apps("lib", 3)
+    f = tmp_path / "phone.plist"
+    write = lambda pages, library: f.write_bytes(plistlib.dumps(   # noqa: E731
+        {"buttonBar": [a[0]], "iconLists": pages, "ignored": library}))
+    write([a[1:5], a[5:8]], lib)
+    s = Session(FileSource(f), tmp_path / "data")
+    run(s.read())
+    s.edit(lambda l: l.move("com.t.a7", "page:1", 0))
+    # meanwhile an app installs and another is deleted, both only in the App Library
+    write([a[1:5], a[5:8]], [lib[0], lib[2], mkapp("com.t.fresh", "Fresh")])
+    r = run(s.apply(s.require().token()))
+    assert r["ok"] and r["changed_on_device"] == {"installed": ["Fresh"], "removed": ["LIB1"]}
+    now = plistlib.loads(f.read_bytes())
+    assert now["iconLists"][0][0]["bundleIdentifier"] == "com.t.a7"                    # the edit was written
+    assert sorted(x["bundleIdentifier"] for x in now["ignored"]) == ["com.t.fresh", "com.t.lib0", "com.t.lib2"]
+    assert s.require().diff()["items_moved"] == 0
+    # an icon moved on the device itself: nothing is written, and the message says which
+    s.edit(lambda l: l.move("com.t.a6", "page:1", 0))
+    pages = plistlib.loads(f.read_bytes())["iconLists"]
+    pages[1].reverse()
+    write(pages, now["ignored"])
+    before = f.read_bytes()
+    with pytest.raises(LayoutError) as e:
+        run(s.apply(s.require().token()))
+    msg = str(e.value)
+    assert "nothing was written" in msg and "moved on the iPhone" in msg and ("A5" in msg or "A6" in msg)
+    assert f.read_bytes() == before
+    # an app the draft placed on a page was deleted from the device: not merged either
+    s2 = Session(FileSource(f), tmp_path / "data2")
+    run(s2.read())
+    s2.edit(lambda l: l.move("com.t.fresh", "page:1", 0))
+    write(pages, [x for x in now["ignored"] if x["bundleIdentifier"] != "com.t.fresh"])
+    with pytest.raises(LayoutError, match="removed from the iPhone but placed in your draft: Fresh"):
+        run(s2.apply(s2.require().token()))

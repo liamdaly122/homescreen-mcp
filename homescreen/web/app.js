@@ -1122,7 +1122,8 @@ async function review(applyStep = true) {
     const res = await withBusy(`Writing to your ${D()}…`, () => api("/api/apply", { token: d.apply_token }));
     setView(res.view);
     const r = res.result;
-    if (r.ok) toast(`Applied and verified on the ${D()}`, "ok");
+    const c = r.changed_on_device, n = c ? c.installed.length + c.removed.length : 0;
+    if (r.ok) toast(`Applied and verified on the ${D()}` + (n ? `. ${n} app${n === 1 ? " was" : "s were"} installed or removed on the ${D()} while you were editing, which is fine.` : ""), "ok");
     else showResult(r);
   } catch (e) {
     toast(e.message, "error");

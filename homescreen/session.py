@@ -1102,6 +1102,63 @@ class Session:
         self._save_draft()
         return res
 
+    # ---- the device changed between read and apply -----------------------------------
+    # Apps install, update and get removed in the background, which changes the App Library
+    # while a draft is open. That is harmless, so the draft takes those changes on and the apply
+    # goes ahead. Anything else (an icon moved on the device itself) can't be merged safely: the
+    # apply stops and says exactly what changed.
+
+    def _phone_change(self, lay: Layout, now: list[Any], now_lib: list[Any] | None) -> dict[str, Any]:
+        was = Layout(lay.source, library=lay.source_library, grid=self.grid)
+        cur = Layout(now, library=now_lib, grid=self.grid)
+        apps = lambda l: {i: n for i, n in l.nodes.items() if n.kind in ("app", "webclip")}   # noqa: E731
+        a, b = apps(was), apps(cur)
+        wp, cp = was.positions(), cur.positions()
+        return {"installed": sorted(set(b) - set(a)), "removed": sorted(set(a) - set(b)),
+                "moved": {i: (wp[i], cp[i]) for i in sorted(set(a) & set(b)) if wp.get(i) != cp.get(i)},
+                "library_lost": lay.source_library is not None and now_lib is None,
+                "library_found": lay.source_library is None and now_lib is not None,
+                "pages_same": structure(now, None) == structure(lay.source, None),
+                "names": {i: n.name for i, n in {**a, **b}.items()}, "now": cur}
+
+    def _adopt_phone_change(self, lay: Layout, now: list[Any], now_lib: list[Any] | None) -> dict[str, Any]:
+        ch = self._phone_change(lay, now, now_lib)
+        name = lambda i: ch["names"].get(i, i)                       # noqa: E731
+        dev = "iPad" if str((self.info or {}).get("ProductType") or "").startswith("iPad") else "iPhone"
+        placed = [i for i in ch["removed"] if i in lay.nodes and lay.nodes[i] not in (lay.library or [])]
+        if ch["pages_same"] and not ch["library_lost"] and not ch["library_found"] and not placed:
+            # only the App Library changed: take it on
+            for i in ch["removed"]:
+                if i in lay.nodes:
+                    lay.library.remove(lay.nodes[i])
+                    lay.pins.pop(i, None)
+                    del lay.nodes[i]
+            for i in ch["installed"]:
+                if i not in lay.nodes:
+                    lay.library.append(lay._wrap(Layout._unwrap(ch["now"].nodes[i]), "library"))
+            lay.source, lay.source_library = now, now_lib
+            self._save_draft()
+            return {"installed": [name(i) for i in ch["installed"]], "removed": [name(i) for i in ch["removed"]]}
+        bits = []
+        few = lambda xs: ", ".join(xs[:6]) + (f" and {len(xs) - 6} more" if len(xs) > 6 else "")   # noqa: E731
+        if ch["library_lost"]:
+            bits.append("it did not report its App Library this time")
+        if ch["library_found"]:
+            bits.append("it now reports its App Library, which it didn't before")
+        if placed:
+            bits.append(f"removed from the {dev} but placed in your draft: {few([name(i) for i in placed])}")
+        moved = [f"{name(i)} ({a} to {b})" for i, (a, b) in ch["moved"].items() if "App Library" not in (a, b) or a != b]
+        if moved and not ch["pages_same"]:
+            bits.append(f"moved on the {dev}: {few(moved)}")
+        if ch["installed"] and not ch["pages_same"]:
+            bits.append(f"installed: {few([name(i) for i in ch['installed']])}")
+        if ch["removed"] and not placed and not ch["pages_same"]:
+            bits.append(f"removed: {few([name(i) for i in ch['removed']])}")
+        if not bits:
+            bits.append("a folder or widget changed")
+        raise LayoutError(f"The {dev}'s layout changed since it was read, so nothing was written. What changed: "
+                          f"{'; '.join(bits)}. Click Read {dev} and make your edits again.")
+
     async def apply(self, token: str) -> dict[str, Any]:
         lay = self.require()
         if token != lay.token():
@@ -1110,13 +1167,15 @@ class Session:
         if problems:
             raise LayoutError(f"draft has problems, not applying: {problems}")
         now, now_lib = await self._read_source()
+        adopted = None
         if structure(now, now_lib) != structure(lay.source, lay.source_library):
-            raise LayoutError("the phone's layout changed since it was read (app installed or moved?). "
-                              "Read again and redo the edits.")
+            adopted = self._adopt_phone_change(lay, now, now_lib)     # raises when the edits can't carry over
         from . import usage
         opens = self.usage["opens"] if self.usage and self.usage.get("ok") else None
         was = (usage.swipes(lay.original(), opens), usage.swipes(lay, opens), len(lay.pages)) if opens else None
         res = await self._write_verified(lay.to_state(), lay.to_library(), "before-apply", self._pins_to_write(lay))
+        if adopted and (adopted["installed"] or adopted["removed"]):
+            res["changed_on_device"] = adopted         # apps installed or removed while the draft was open
         if was and res.get("ok"):
             self._record_apply(*was)
         return res
