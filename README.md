@@ -34,6 +34,7 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages merge and empty pages are removed. Optionally it sends apps you barely use to the App Library (you choose what counts as barely used, and tick the ones to keep), takes your most-used apps out of their folders so they open with one tap, and fills free dock spots with your top apps.
 - **Folders by type.** Files loose apps into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call. You can rename a proposed folder, leave one out or move an app to another folder before anything changes, and your corrections are remembered for next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
 - **Sorts:** by color, A to Z, and A to Z inside folders.
+- **Pin in place.** Click an app or folder and choose *Pin in place*. Every action in this menu then leaves it on its page, in its exact spot, and Total Efficiency never sends it to the App Library. Pins are remembered for each device, and you can still drag a pinned item yourself.
 
 <img alt="Total Efficiency: every page before and after, side by side" src="docs/preview.png">
 
@@ -70,8 +71,8 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
 - **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
 - **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
-- **AI assistant (MCP):** 51 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
-- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | layouts | wifi | trends | cleanup | doctor | version | probe | ui`.
+- **AI assistant (MCP):** 52 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`.
 
 <img alt="The guided tour's first screen: pick what you want to do" src="docs/tour.png">
 
@@ -138,7 +139,7 @@ With the app instead of the Python package, use `/Applications/Homescreen.app/Co
 
 Then ask things like *"put my apps in alphabetical order"*, *"organize my apps by color"*, *"daily apps on page one, the rest in folders"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
 
-The 51 tools cover what the editor does: reading and moving things (one at a time or several at once), both optimizers, folders by type, saved layouts (save, load, delete, export, import), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
+The 52 tools cover what the editor does: reading and moving things (one at a time or several at once), pinning items in place, both optimizers, folders by type, saved layouts (save, load, delete, export, import), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
 
 The assistant edits a draft. You apply it in the app (`homescreen ui`, then Review & Apply) or with `homescreen apply <token>`. To let the assistant apply by itself, start the server with `HOMESCREEN_ALLOW_APPLY=1`.
 
@@ -154,6 +155,7 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Preview | List of moves in the apply dialog | **Every page before and after, side by side**, in the editor and in `homescreen preview`, with a changed-pages filter and a page-by-page view |
 | Organize actions | Change the draft at once | **Show the result first**, with Cancel; an unused-apps checklist; an editable list of proposed folders |
 | Unused apps | Not in upstream | A **threshold** you choose, a list to untick from, and apps you can mark to **always keep** |
+| Keeping things put | "Leave page 1 alone" only | **Pin any app or folder in place** on any page; both optimizers, the sorts and grouping work around it (`pin_in_place` over MCP, `homescreen pin`) |
 | Folder taps | Not counted | Counted beside swipes; Total Efficiency can **take heavily used apps out of folders** |
 | App types | Not in upstream | About 250 known apps, plus **your corrections remembered** (`set_app_type` over MCP) |
 | Saved layouts | Not in upstream | **Save, load and delete named layouts** in the editor, over MCP (`save_layout`, `load_layout`, `delete_layout`) and with `homescreen layouts` |
@@ -235,12 +237,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.5.1
+git tag v1.6.0
 ```
 ```bash
-git push origin v1.5.1
+git push origin v1.6.0
 ```
-The workflow runs the tests, builds `Homescreen-1.5.1.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.5.1` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.6.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.6.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

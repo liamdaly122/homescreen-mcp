@@ -90,7 +90,7 @@ window.Tour = (() => {
       const count = el("span", "tour-count");
       const upd = (last) => {
         const n = plan().length;
-        const mins = n <= 8 ? "a minute" : n <= 14 ? "two minutes" : "three minutes";
+        const mins = n <= 9 ? "a minute" : n <= 15 ? "two minutes" : "three minutes";
         count.textContent = goals.size ? `${n} steps, about ${mins}` : `Full tour: ${n} steps, about ${mins}`;
         art.show(last && goals.has(last) ? last : [...goals].pop() || "jumble");
       };
@@ -197,6 +197,9 @@ window.Tour = (() => {
         title: "It keeps track over time",
         body: "Each reading is kept on this Mac. Trends shows which apps you use more or less. Clean-up ideas lists the apps you never open, with the storage each takes. When running Optimize again would save a good number of swipes, a banner tells you." });
     if (has("swipes") || has("tidy")) {
+      s.push({ target: () => [$("#pages .item.locked") || $("#pages .item:not(.folder)") || $("#pages .item")], side: "right",
+        title: "Keep your favourites where they are",
+        body: "Before you let Homescreen rearrange things, click any app or folder you want left alone and choose Pin in place. It keeps its page and its exact spot through every Organize action, and is never sent to the App Library. You can still drag it yourself." });
       s.push({ target: () => [$("#organize-btn")], side: "bottom", open: true,
         title: "Let Homescreen do the work",
         body: "Organize holds the one-click arrangements.",

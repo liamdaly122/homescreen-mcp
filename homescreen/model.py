@@ -154,6 +154,9 @@ class Layout:
         # Gaps: items pinned to a grid cell (row * 4 + column) on their page. Unpinned items flow
         # into the free cells in order, like iOS does. iOS doesn't report pins over USB.
         self.pins: dict[str, int] = dict(pins or {})
+        # Items the person pinned in place: the arrangers (optimize, sorts, grouping) leave them on
+        # their page, in their cell. Set by the session from what is remembered for the device.
+        self.locked: set[str] = set()
         self.source_pins: dict[str, int] = dict((pins if source is None else source_pins) or {})
 
     def original(self) -> "Layout":
@@ -249,6 +252,178 @@ class Layout:
         """Pins only mean something for items on a page."""
         on = {n.id for p in self.pages for n in p}
         self.pins = {k: v for k, v in self.pins.items() if k in on}
+
+    # ---- pinned in place ---------------------------------------------------------------
+    # "Pinned in place" (self.locked) is a promise about the arrangers, not about the person:
+    # they can still drag a pinned item. An arranger either leaves pinned items where they are
+    # (anchors + settle), or lifts them off the pages, rearranges the rest, and puts them back
+    # (hold + release).
+
+    def anchors(self, start: int = 0) -> dict[str, Any]:
+        """Where every pinned item on pages start+1.. sits now: its page, its place in the page's
+        order and its grid cell. Changes nothing."""
+        held: dict[str, Any] = {"start": start, "items": [], "widgets": {}, "icons": {}, "over": {}}
+        cols = self.grid.cols
+        for k in range(start, len(self.pages)):
+            page = self.pages[k]
+            mine = [n for n in page if n.id in self.locked and n.kind in ("app", "webclip", "folder")]
+            if not mine:
+                continue
+            cells = self.place(page)[0]
+            held["widgets"][k] = {n.id: cells[n.id][0] * cols + cells[n.id][1]
+                                  for n in page if n.kind == "widget" and n.id in cells}
+            held["icons"][k] = sum(1 for n in page if n.kind != "widget")
+            held["over"][k] = sum(n.slots for n in page) > self.page_slots
+            for n in mine:
+                c = cells.get(n.id)
+                held["items"].append({"node": n, "page": k, "index": next(i for i, x in enumerate(page) if x is n),
+                                      "cell": None if c is None else c[0] * cols + c[1], "pin": self.pins.get(n.id)})
+        return held
+
+    def hold(self, start: int = 0) -> dict[str, Any]:
+        """Lift the pinned items off pages start+1.. so an arranger can rearrange the rest.
+        release() puts them back exactly where they were."""
+        held = self.anchors(start)
+        ids = {h["node"].id for h in held["items"]}
+        for k in {h["page"] for h in held["items"]}:
+            self.pages[k] = [n for n in self.pages[k] if n.id not in ids]
+        for i in ids:
+            self.pins.pop(i, None)
+        return held
+
+    def release(self, held: dict[str, Any]) -> None:
+        """Put held items back on their page, in their cell. Whatever no longer fits on that page
+        moves to the front of the next one, and so on; a new last page is added if needed."""
+        items = held["items"]
+        if not items:
+            return
+        start, cols = held["start"], self.grid.cols
+        by: dict[int, list[dict[str, Any]]] = {}
+        for h in items:
+            by.setdefault(h["page"], []).append(h)
+        need = max(by) + 1
+        while len(self.pages) < need:
+            self.pages.append([])
+        free = lambda page: [n for n in page if n.kind != "widget"]
+        size = lambda page: sum(n.slots for n in page)
+        drop = lambda page, node: page.pop(next(i for i, n in enumerate(page) if n is node))
+
+        # an empty page ahead of a pinned one would be dropped and shift it: give it an icon
+        for k in range(start, need):
+            if self.pages[k] or k in by:
+                continue
+            spare = lambda j: len(free(self.pages[j])) >= (1 if j in by or len(self.pages[j]) > len(free(self.pages[j])) else 2)
+            donor = next((j for j in [*range(k - 1, start - 1, -1), *range(k + 1, len(self.pages))] if spare(j)), None)
+            if donor is not None:
+                self.pages[k].append(drop(self.pages[donor], free(self.pages[donor])[-1]))
+
+        carry: list[Node] = []
+        k = start
+        while k < len(self.pages) or carry:
+            if k >= len(self.pages):
+                self.pages.append([])
+            page, mine = self.pages[k], by.get(k, [])
+            if not carry and not mine:
+                k += 1
+                continue
+            if carry and not mine and size(page) > self.page_slots:
+                k += 1                       # an iPad widget page in its own shape: pass it by
+                continue
+            # a page the device laid out itself and that still has its shape is left as it is
+            as_read = (not carry and held["over"].get(k) and len(free(page)) + len(mine) == held["icons"].get(k)
+                       and {n.id for n in page if n.kind == "widget"} == set(held["widgets"].get(k, {})))
+            if carry:                        # carried widgets go first, carried icons after the page's widgets
+                at = next((i for i, n in enumerate(page) if n.kind != "widget"), len(page))
+                page[at:at] = [n for n in carry if n.kind != "widget"]
+                page[0:0] = [n for n in carry if n.kind == "widget"]
+                carry = []
+            for h in sorted(mine, key=lambda h: h["index"]):
+                page.insert(min(h["index"], len(page)), h["node"])
+                if h["pin"] is not None:
+                    self.pins[h["node"].id] = h["pin"]
+            if as_read:
+                k += 1
+                continue
+            kept = {h["node"].id for h in mine}
+            out: list[Node] = []             # what leaves this page, in the order it sat
+
+            def evict(node: Node) -> None:
+                drop(page, node)
+                self.pins.pop(node.id, None)
+                out.append(node)
+
+            while size(page) > self.page_slots:                 # too many: the last icons go, then widgets
+                rest = [n for n in page if n.id not in kept]
+                if not rest:
+                    break
+                evict(([n for n in rest if n.kind != "widget"] or rest)[-1])
+            want = {h["node"].id: h["cell"] for h in mine if h["cell"] is not None}
+            at = lambda: {i: c[0] * cols + c[1] for i, c in self.place(page)[0].items()}
+            if any(at().get(i) != c for i, c in want.items()):
+                self.pins.update(want)       # the flow alone doesn't seat them: give them fixed spots
+                if self.place(page)[1]:      # the page's own widgets may need theirs back too
+                    on = {n.id for n in page}
+                    for wid, cell in held["widgets"].get(k, {}).items():
+                        if wid in on and wid not in self.pins:
+                            self.pins[wid] = cell
+                    if self.place(page)[1]:
+                        for wid in held["widgets"].get(k, {}):
+                            if wid not in kept and self.pins.get(wid) == held["widgets"][k][wid]:
+                                self.pins.pop(wid, None)
+            while True:                                         # anything with no seat moves on
+                seated = self.place(page)[0]
+                unseated = [n for n in page if n.id not in seated]
+                if not unseated:
+                    break
+                movable = [n for n in unseated if n.id not in kept]
+                if movable:
+                    evict(movable[-1])
+                    continue
+                rest = [n for n in page if n.id not in kept]    # a pinned item has no seat: make room
+                if rest:
+                    evict(([n for n in rest if n.kind == "widget"] or rest)[-1])
+                else:
+                    for n in unseated:
+                        self.pins.pop(n.id, None)
+                    break
+            order = {id(n): i for i, n in enumerate(out)}
+            carry = sorted(out, key=lambda n: -order[id(n)])   # evicted last-first; restore reading order
+            k += 1
+        self.pages = [p for p in self.pages if p] or [[]]
+
+    def settle(self, held: dict[str, Any]) -> None:
+        """Make sure every anchored item sits in the cell it had. Where the page's flow alone
+        doesn't put it there, the item gets a fixed spot (which can leave a gap beside it)."""
+        cols = self.grid.cols
+        by: dict[int, list[dict[str, Any]]] = {}
+        for h in held["items"]:
+            by.setdefault(h["page"], []).append(h)
+        for k, hs in by.items():
+            page = next((p for p in self.pages if any(n is hs[0]["node"] for n in p)), None)
+            if page is None:
+                continue
+            for h in hs:
+                if h["pin"] is not None:
+                    self.pins[h["node"].id] = h["pin"]
+            at = lambda: {i: c[0] * cols + c[1] for i, c in self.place(page)[0].items()}
+            want = {h["node"].id: h["cell"] for h in hs if h["cell"] is not None}
+            now = at()
+            if all(now.get(i) == c for i, c in want.items()):
+                continue
+            was = {i: self.pins.get(i) for i in want}
+            self.pins.update(want)
+            added: list[str] = []
+            if self.place(page)[1]:          # the widgets need their own spots back for it to fit
+                on = {n.id for n in page}
+                for wid, cell in held["widgets"].get(k, {}).items():
+                    if wid in on and wid not in self.pins:
+                        self.pins[wid] = cell
+                        added.append(wid)
+            if self.place(page)[1]:          # can't be done on this page: let it flow instead
+                for wid in added:
+                    self.pins.pop(wid, None)
+                for i, c in was.items():
+                    self.pins.pop(i, None) if c is None else self.pins.__setitem__(i, c)
 
     # ---- parsing / serializing -------------------------------------------------
 

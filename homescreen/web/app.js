@@ -210,6 +210,14 @@ function usageBadge(item) {
   return b;
 }
 
+const PIN_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.2 1.6 14.4 5.8l-1.3.5-2 2 .3 3.2-1 1-2.9-2.9-3.9 4-.6-.6 4-3.9L4.1 6.2l1-1 3.2.3 2-2z" fill="currentColor"/></svg>';
+
+// The items in the selection that can be pinned in place: apps and folders directly on a page.
+function lockable() {
+  const top = new Map(V.pages.flat().map((it) => [it.id, it]));
+  return [...sel].map((i) => top.get(i)).filter((it) => it && it.kind !== "widget");
+}
+
 function renderItem(item, container) {
   const moved = V.moved.includes(item.id);
   if (item.kind === "widget") {
@@ -237,6 +245,13 @@ function renderItem(item, container) {
   node.title = item.kind === "folder"
     ? `${item.name}: ${(item.pages || []).flat().length} apps (click to open)` : `${item.name}\n${item.id}`;
   if (sel.has(item.id)) node.classList.add("selected");
+  if (item.locked) {
+    node.classList.add("locked");
+    const pin = el("i", "pin-mark");
+    pin.title = "Pinned in place: Organize leaves it here";
+    pin.innerHTML = PIN_SVG;
+    node.appendChild(pin);
+  }
   if (moved) node.classList.add("moved");
   if (query) node.classList.add(matches(item) || (item.pages || []).flat().some(matches) ? "hit" : "dim");
   node.addEventListener("click", (e) => onItemClick(e, item));
@@ -491,6 +506,12 @@ function renderSelection() {
   document.body.classList.toggle("placing", sel.size > 1);
   $("#sel-library").disabled = V.library === null;
   $("#sel-unpin").hidden = ![...sel].some((i) => (findItem(i) || {}).pinned);
+  const can = lockable();
+  $("#sel-lock").hidden = !can.length;
+  $("#sel-lock").textContent = can.length && can.every((it) => it.locked) ? "Unpin" : "Pin in place";
+  const note = $("#locked-note");
+  note.hidden = !V.locked;
+  note.firstChild.textContent = `${V.locked} pinned in place: ${V.locked === 1 ? "it stays" : "they stay"} where ${V.locked === 1 ? "it is" : "they are"}`;
 }
 
 function renderFooter() {
@@ -1727,6 +1748,7 @@ function openHelp(start) {
       ["Move an icon", "Drag it. Drop on the edge of another icon to put it beside that one."],
       ["Make a folder", "Drop one app onto the middle of another, or onto a folder."],
       ["Select several", "Drag a box around icons, or ⌘-click them. Hold ⇧ to add to what's selected."],
+      ["Keep something exactly here", "Click it, then Pin in place. Optimize, Total Efficiency, the sorts and grouping leave pinned apps and folders on their page, in their spot. You can still drag them yourself."],
       ["Move several at once", "With two or more selected, click a page, the dock, the App Bank or the App Library to send them there. Or drag any one of them."],
       ["Edit a folder", "Click it to rename it, add pages, ungroup it or delete it."],
       ["Set things aside", "Park icons in the App Bank at the bottom while you rearrange."],
@@ -1839,6 +1861,20 @@ $("#sel-folder").onclick = newFolderFromSelection;
 $("#sel-library").onclick = selectionToLibrary;
 $("#sel-unpin").onclick = () => op("unpin", { ids: [...sel] }).then((ok) => ok && (sel.clear(), render()));
 $("#sel-clear").onclick = () => { sel.clear(); render(); };
+$("#sel-lock").onclick = async () => {
+  const can = lockable();
+  if (!can.length) return;
+  const on = !can.every((it) => it.locked);
+  if (!(await op("lock", { ids: can.map((it) => it.id), on }))) return;
+  const what = can.length === 1 ? can[0].name : `${can.length} items`;
+  sel.clear();
+  render();
+  toast(on ? `${what} pinned in place. Organize will leave ${can.length === 1 ? "it" : "them"} here.` : `${what} can move again`);
+};
+$("#unlock-all").onclick = async (e) => {
+  e.stopPropagation();
+  if (await op("unlock_all")) toast("Nothing is pinned in place now");
+};
 $("#drawer-close").onclick = () => { openFolder = null; render(); };
 $("#folder-name").onchange = (e) => {
   const name = e.target.value.trim();

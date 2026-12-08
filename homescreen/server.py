@@ -33,7 +33,8 @@ usage_trends, optimize_check and cleanup_suggestions only report.
 move_many moves several items in one step. "Most-used apps on page one" = optimize_by_usage (or
 total_efficiency to rebuild the pages). "Daily apps on page one, the rest in folders" =
 optimize_by_usage, then group_by_type with keep_first_page=True. A-Z = sort_alphabetically.
-set_app_type corrects an app's type for good. Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
+pin_in_place keeps chosen apps or folders exactly where they are through every arranger; use it when
+the user says an app must stay put. set_app_type corrects an app's type for good. Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
 call icon_colors first; get_icons only for the few you can't judge."""
 
 mcp = MCPServer("homescreen", instructions=INSTRUCTIONS)
@@ -450,6 +451,21 @@ async def unused_apps(keep_first_page: bool = False, threshold: int = 0) -> dict
         return {"ok": False, "error": str(e)}
     return {"ok": True, "count": len(items), "unit": unit, "always_kept": s.protected(),
             "unused": [n.describe() for n in items]}
+
+
+@mcp.tool()
+def pin_in_place(item_ids: list[str] | None = None, pin: bool = True) -> dict[str, Any]:
+    """Pin apps or folders in place: optimize_by_usage, total_efficiency, the sorts and the
+    grouping tools then leave them on their page, in their exact spot (and total_efficiency never
+    sends them to the App Library). Only items that sit directly on a page can be pinned. It does
+    not stop move, move_many, arrange or the person dragging them. pin=False lets them move
+    again. Call it with no ids to list what is pinned. Remembered for this device."""
+    try:
+        s = session()
+        pinned = s.lock(item_ids, pin) if item_ids else s.pinned()
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "pinned_in_place": pinned}
 
 
 @mcp.tool()

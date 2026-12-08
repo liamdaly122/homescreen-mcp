@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
+import re
 import uuid
 import plistlib
 from pathlib import Path
@@ -186,6 +187,62 @@ class Session:
         s[key] = value
         self.settings_path.write_text(json.dumps(s, indent=1, sort_keys=True))
         return s
+
+    # Items the person pinned in place: the arrangers leave them on their page, in their cell.
+    # Per device. Apps are remembered by bundle id and folders by iOS's own id; a folder made in
+    # the editor has no lasting id until it has been applied, so it is remembered by its name.
+
+    @property
+    def _locked_path(self) -> Path:
+        return self._dev_dir("prefs") / "in-place.json"
+
+    @staticmethod
+    def _lock_key(node: Any) -> str:
+        return f"name:{node.name}" if re.fullmatch(r"folder:\d+", node.id) else node.id
+
+    def _locked_keys(self) -> set[str]:
+        return {str(k) for k in self._json_file(self._locked_path, [])}
+
+    def locked_ids(self, lay: Layout | None = None) -> set[str]:
+        """Ids of the top-level page items that are pinned in place in this layout."""
+        lay = self.layout if lay is None else lay
+        keys = self._locked_keys() if lay is not None else set()
+        if not keys:
+            return set()
+        return {n.id for p in lay.pages for n in p
+                if n.kind in ("app", "webclip", "folder") and self._lock_key(n) in keys}
+
+    def pinned(self) -> list[dict[str, Any]]:
+        """What is pinned in place right now: id, name and where it sits."""
+        lay = self.require()
+        ids, pos = self.locked_ids(lay), lay.positions()
+        return [{"id": n.id, "name": n.name, "kind": n.kind, "where": pos.get(n.id, "")}
+                for p in lay.pages for n in p if n.id in ids]
+
+    def lock(self, ids: list[str], on: bool = True) -> list[dict[str, Any]]:
+        """Pin items in place, or let them move again. Only apps, web clips and folders that sit
+        directly on a page can be pinned."""
+        lay = self.require()
+        top = {n.id: n for p in lay.pages for n in p}
+        keys = self._locked_keys()
+        for i in ids:
+            node = top.get(i)
+            if node is None or node.kind not in ("app", "webclip", "folder"):
+                if not on:                      # letting go of something that has since moved is fine
+                    keys.discard(i)
+                    continue
+                lay.get(i)                      # unknown id: says so
+                raise LayoutError(f"{lay.nodes[i].name} can't be pinned in place: only apps and folders "
+                                  "that sit directly on a page can (not the dock, a folder's contents or widgets)")
+            keys.add(self._lock_key(node)) if on else keys.discard(self._lock_key(node))
+        self._locked_path.write_text(json.dumps(sorted(keys), indent=1))
+        lay.locked = self.locked_ids(lay)
+        return self.pinned()
+
+    def unlock_all(self) -> None:
+        self._locked_path.write_text("[]")
+        if self.layout is not None:
+            self.layout.locked = set()
 
     # Apps the person said to always keep on the Home Screen, whatever their usage. Per device.
 
@@ -456,6 +513,7 @@ class Session:
     def require(self) -> Layout:
         if self.layout is None:
             raise LayoutError("no layout loaded yet; call read first")
+        self.layout.locked = self.locked_ids(self.layout)   # what is pinned in place, for the arrangers
         return self.layout
 
     def edited(self) -> None:
@@ -474,14 +532,38 @@ class Session:
                              library=snap[1], source_library=lay.source_library, bank=snap[2],
                              pins=snap[3], source_pins=lay.source_pins, grid=lay.grid)
 
+    def _named_pins(self) -> dict[frozenset[str], str]:
+        """Pinned folders that are remembered by name, as {the apps inside: name}."""
+        lay = self.layout
+        if lay is None:
+            return {}
+        ids = self.locked_ids(lay)
+        return {frozenset(c.id for p in n.children for c in p): n.name for page in lay.pages for n in page
+                if n.id in ids and n.kind == "folder" and self._lock_key(n).startswith("name:")}
+
+    def _follow_renames(self, named: dict[frozenset[str], str]) -> None:
+        """A pinned folder that was renamed (or had a rename undone) stays pinned."""
+        lay = self.layout
+        if not named or lay is None:
+            return
+        now = {frozenset(c.id for p in n.children for c in p): n.name
+               for page in lay.pages for n in page if n.kind == "folder"}
+        moved = {old: now[kids] for kids, old in named.items() if kids in now and now[kids] != old}
+        if moved:
+            keys = (self._locked_keys() - {f"name:{o}" for o in moved}) | {f"name:{n}" for n in moved.values()}
+            self._locked_path.write_text(json.dumps(sorted(keys), indent=1))
+
     def edit(self, fn: Callable[[Layout], Any]) -> Any:
         """Run fn on the draft as one undoable step. If it raises, the draft is left untouched."""
         before = self._snap()
+        lay = self.require()
+        named = self._named_pins()
         try:
-            out = fn(self.require())
+            out = fn(lay)
         except Exception:
             self._load_snap(before)
             raise
+        self._follow_renames(named)
         self._undo.append(before)
         del self._undo[:-MAX_UNDO]
         self._redo.clear()
@@ -491,16 +573,20 @@ class Session:
     def undo(self) -> bool:
         if not self._undo:
             return False
+        named = self._named_pins()
         self._redo.append(self._snap())
         self._load_snap(self._undo.pop())
+        self._follow_renames(named)
         self._save_draft()
         return True
 
     def redo(self) -> bool:
         if not self._redo:
             return False
+        named = self._named_pins()
         self._undo.append(self._snap())
         self._load_snap(self._redo.pop())
+        self._follow_renames(named)
         self._save_draft()
         return True
 
@@ -612,6 +698,7 @@ class Session:
         if getattr(self, "_potential", (None, None))[0] != key:
             try:
                 trial = Layout(lay.to_state(), lay.page_slots, lay.dock_slots, library=lay.to_library(), grid=self.grid)
+                trial.locked = self.locked_ids(trial)       # what Optimize would really do: pins stay put
                 res = usage.optimize(trial, u["opens"])
                 before, after = usage.swipes(lay, u["opens"]), usage.swipes(trial, u["opens"])
                 val = {"saved": max(0, before - after), "pct": round((before - after) * 100 / before) if before else 0,

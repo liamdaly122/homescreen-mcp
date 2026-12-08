@@ -2,10 +2,17 @@ name: tests
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: macos-latest
+    # The tests need no Mac. Linux runners start at once; one Mac job stays to catch anything
+    # platform-specific, and a missing Mac runner no longer fails the rest.
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

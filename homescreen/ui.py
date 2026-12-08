@@ -62,6 +62,8 @@ def _page(page: list[Node], lay: Layout) -> list[dict[str, Any]]:
             d["pos"] = list(pos[n.id])
         if n.id in lay.pins:
             d["pinned"] = True
+        if n.id in lay.locked:
+            d["locked"] = True
         out.append(d)
     return out
 
@@ -100,6 +102,7 @@ def view() -> dict[str, Any]:
         return {"loaded": False, "source": s.source.name, "device_id": config.current_device(),
                 "version": __version__, "settings": s.settings()}
     lay = s.layout
+    lay.locked = s.locked_ids(lay)
     d = lay.diff()
     moved = {k.rsplit("[", 1)[-1].rstrip("]") for k in d["moves"]}
     return {
@@ -124,6 +127,7 @@ def view() -> dict[str, Any]:
         "version": __version__,
         "settings": s.settings(),
         "protected": len(s.protected()),
+        "locked": len(lay.locked),
         "saved_layouts": len(s.saved_layouts()),
         "nudge": s.nudge(),
         "usage_auto": s.usage_source(),
@@ -241,7 +245,8 @@ async def post_plan(request: Request) -> Response:
             raise LayoutError(f"unknown plan {kind!r}")
         start = 1 if keep and lay.pages else 0
         filed = {i for ids in groups.values() for i in ids}
-        loose = [n for p in lay.pages[start:] for n in p if n.kind == "app" and n.id not in filed]
+        loose = [n for p in lay.pages[start:] for n in p
+                 if n.kind == "app" and n.id not in filed and n.id not in lay.locked]
         from .apptypes import TYPES
         return JSONResponse({
             "groups": [{"name": name, "items": [_item(lay.nodes[i], lay) for i in ids]} for name, ids in groups.items()],
@@ -396,6 +401,10 @@ async def post_op(request: Request) -> Response:
             s.protect([str(i) for i in args.get("ids") or []], bool(args.get("on", True)))
         elif name == "clear_protected":
             s.protect(s.protected(), False)
+        elif name == "lock":                 # pin in place, or let it move again
+            s.lock([str(i) for i in args.get("ids") or []], bool(args.get("on", True)))
+        elif name == "unlock_all":
+            s.unlock_all()
         elif name == "set_setting":
             key, value = args.get("key"), args.get("value")
             if key in ("auto_update_check", "tour_done", "nudge"):

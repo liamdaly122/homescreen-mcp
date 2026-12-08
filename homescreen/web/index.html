@@ -42,6 +42,7 @@
       <div class="menu-label">Tidy</div>
       <button data-op="remove_empty"><b>Remove empty pages and folders</b></button>
       <label class="check"><input type="checkbox" id="keep-first" checked> Leave page 1 alone</label>
+      <div class="menu-note" id="locked-note" hidden><span></span><button class="link" id="unlock-all">Unpin all</button></div>
     </div>
   </div>
   <button id="layouts-btn" title="Save this arrangement under a name, or load a saved one">Layouts</button>
@@ -103,6 +104,7 @@
   <span id="sel-hint" class="sel-hint" hidden>Click a page to move them there</span>
   <button id="sel-folder">New folder</button>
   <button id="sel-library">To App Library</button>
+  <button id="sel-lock" title="Optimize, Total Efficiency, the sorts and grouping leave pinned items exactly where they are. You can still drag them yourself."></button>
   <button id="sel-unpin" title="Let these flow with the rest again (closes their gaps)">Close gaps</button>
   <button id="sel-clear">Clear</button>
 </div>

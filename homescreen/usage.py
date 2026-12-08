@@ -231,17 +231,34 @@ def _as_laid_out(lay: Layout, page: list[Node]) -> bool:
     return any(n.kind == "widget" for n in page) and sum(n.slots for n in page) > lay.page_slots
 
 
-def _refill(lay: Layout, pages: list[list[Node]], ranked: list[Node], keep_sizes: bool) -> list[list[Node]]:
+def _shapes(lay: Layout, pages: list[list[Node]], over: dict[int, bool] | None = None) -> dict[int, list[Node | None]]:
+    """The pages that must keep their shape, as {index: [widget, or None for an icon, ...]}.
+    Taken before anything moves, so apps that come out of folders or pinned items that step
+    aside can't change which pages count. over: {index: was over capacity} where already known."""
+    out: dict[int, list[Node | None]] = {}
+    for k, page in enumerate(pages):
+        laid = any(n.kind == "widget" for n in page) and over[k] if over and k in over else _as_laid_out(lay, page)
+        if laid:
+            out[k] = [n if n.kind == "widget" else None for n in page]
+    return out
+
+
+def _refill(lay: Layout, pages: list[list[Node]], ranked: list[Node], keep_sizes: bool,
+            fixed: frozenset[str] | set[str] = frozenset(),
+            shaped: dict[int, list[Node | None]] | None = None) -> list[list[Node]]:
     """Deal ranked items (best first) onto pages in order. Widgets stay on their page.
     keep_sizes: each page keeps the number of icons it has now; otherwise each page is filled
-    to capacity, and items left over get new pages."""
+    to capacity, and items left over get new pages. fixed: ids that keep their place in a page
+    that keeps its shape (items pinned in place)."""
     out: list[list[Node]] = []
     i = 0
-    for page in pages:
-        if keep_sizes or _as_laid_out(lay, page):
+    for k, page in enumerate(pages):
+        shape: list[Any] | None = (page if keep_sizes else shaped.get(k) if shaped is not None
+                                   else page if _as_laid_out(lay, page) else None)
+        if shape is not None:
             new = []
-            for x in page:  # same shape: widgets where they were, an icon where an icon was
-                if x.kind == "widget":
+            for x in shape:  # same shape: widgets where they were, an icon where an icon was
+                if x is not None and (x.kind == "widget" or x.id in fixed):
                     new.append(x)
                 elif i < len(ranked):
                     new.append(ranked[i])
@@ -269,20 +286,25 @@ def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False) 
     """Fewest swipes without changing the shape of the Home Screen: the most-opened apps and
     folders go to the earliest pages and the most-opened apps to each folder's first page. Every
     page keeps the number of icons it has, no page is added or removed, widgets stay where they
-    are, and the dock and the App Library aren't touched. Returns the swipe estimate before
-    and after."""
+    are, and the dock and the App Library aren't touched. Items pinned in place (lay.locked)
+    keep their page and their spot. Returns the swipe estimate before and after."""
     before = swipes(lay, opens)
     _sort_folders(lay, opens)
     start = 1 if keep_first_page and lay.pages else 0
+    held = lay.anchors(start)
+    fixed = {h["node"].id for h in held["items"]}
     lay.unpin_pages(start)
     pages = lay.pages[start:]
-    ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
-    lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=True)
+    ranked = sorted((x for p in pages for x in p if x.kind != "widget" and x.id not in fixed),
+                    key=lambda n: -_score(n, opens))
+    lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=True, fixed=fixed)
+    lay.settle(held)
     return {"swipes_before": before, "swipes_after": swipes(lay, opens), "pages": len(lay.pages)}
 
 
 def _idle(lay: Layout, pages: list[list[Node]], ranked: list[Node], opens: dict[str, int],
-          keep: set[str] | None = None, threshold: int = 0, counts: dict[str, int] | None = None) -> list[Node]:
+          keep: set[str] | None = None, threshold: int = 0, counts: dict[str, int] | None = None,
+          shaped: dict[int, list[Node | None]] | None = None) -> list[Node]:
     """The items in ranked (best first) that are used so little they may leave the Home Screen:
     their count (opens, or `counts` when given) is at most `threshold`; 0 means never used.
     keep: ids that stay whatever their usage (for a folder, its own id or any app in it)."""
@@ -294,11 +316,12 @@ def _idle(lay: Layout, pages: list[list[Node]], ranked: list[Node], opens: dict[
     keep = keep or set()
     # pages the device laid out itself must stay full, so enough icons stay to fill them
     need = last = 0
-    for page in pages:
-        cap = (sum(1 for x in page if x.kind != "widget") if _as_laid_out(lay, page)
+    shaped = _shapes(lay, pages) if shaped is None else shaped
+    for k, page in enumerate(pages):
+        cap = (sum(1 for x in shaped[k] if x is None) if k in shaped
                else lay.page_slots - sum(x.slots for x in page if x.kind == "widget"))
         need += max(cap, 0)
-        if _as_laid_out(lay, page):
+        if k in shaped:
             last = need
     return [x for x in ranked[last:] if x.kind in ("app", "webclip", "folder")
             and all(counts.get(c.bundle_id or c.id, 0) <= threshold for c in _leaves(x))
@@ -311,7 +334,8 @@ def unused_items(lay: Layout, opens: dict[str, int], keep_first_page: bool = Fal
     and folders used at most `threshold` times (0 = never). Changes nothing."""
     start = 1 if keep_first_page and lay.pages else 0
     pages = lay.pages[start:]
-    ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
+    ranked = sorted((x for p in pages for x in p if x.kind != "widget" and x.id not in lay.locked),
+                    key=lambda n: -_score(n, opens))
     return _idle(lay, pages, ranked, opens, set(keep or []), threshold, counts)
 
 
@@ -347,7 +371,9 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
                      counts: dict[str, int] | None = None, free_folders: bool = False) -> dict[str, Any]:
     """Rebuild the pages for the fewest swipes. The most-opened apps and folders fill page 1,
     then page 2, and so on, so half-empty pages merge and pages that empty out are removed; a
-    page is added only when the icons don't fit. Widgets stay on their pages.
+    page is added only when the icons don't fit. Widgets stay on their pages. Items pinned in
+    place (lay.locked) keep their page and their spot, never go to the App Library or the dock,
+    and a pinned folder keeps its apps.
 
     unused: what to do with apps that were never opened in the usage period.
       "keep"     they go last, on the final pages
@@ -364,8 +390,13 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
         raise LayoutError("this device interface doesn't expose the App Library, so unused apps can't go there")
     before, pages_before, taps_before = swipes(lay, opens), len(lay.pages), folder_taps(lay, opens)
     start = 1 if keep_first_page and lay.pages else 0
+    held = lay.hold(start)          # pinned items step aside, and come back exactly where they were
+    shaped = _shapes(lay, lay.pages[start:], {k - start: v for k, v in held["over"].items()})
     freed = free_top_apps(lay, opens, start) if free_folders else []
     _sort_folders(lay, opens)
+    for h in held["items"]:          # a pinned folder still gets its most-used apps on its first page
+        if h["node"].kind == "folder":
+            lay.refold(h["node"], sorted(_leaves(h["node"]), key=lambda c: -opens.get(c.bundle_id or c.id, 0)))
     lay.unpin_pages(start)
     pages = lay.pages[start:]
     ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
@@ -381,7 +412,7 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
 
     to_library: list[Node] = []
     if unused == "library":
-        idle = _idle(lay, pages, ranked, opens, set(keep or []), threshold, counts)
+        idle = _idle(lay, pages, ranked, opens, set(keep or []), threshold, counts, shaped)
         for n in idle:
             ranked.remove(n)
             to_library.extend(_leaves(n))
@@ -389,9 +420,10 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
                 del lay.nodes[n.id]
         lay.library.extend(to_library)
 
-    lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=False)
+    lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=False, shaped=shaped)
     if not lay.pages:
         lay.pages = [[]]
+    lay.release(held)
     lay.tidy_pins()
     return {"swipes_before": before, "swipes_after": swipes(lay, opens),
             "pages_before": pages_before, "pages_after": len(lay.pages),

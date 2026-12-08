@@ -60,6 +60,14 @@ async def run(args: argparse.Namespace) -> int:
             print(f"deleted {args.id}")
         if args.action != "list":
             print("Draft changed. Run `homescreen diff` to review it.")
+    elif args.cmd == "pin":
+        if args.action == "add":
+            s.lock(args.ids, True)
+        elif args.action == "remove":
+            s.lock(args.ids, False)
+        elif args.action == "clear":
+            s.unlock_all()
+        _print(s.pinned())
     elif args.cmd == "layouts":
         if args.action == "list":
             _print(s.saved_layouts())
@@ -215,6 +223,12 @@ def main() -> None:
     fd = fs.add_parser("delete", help="remove a folder; its apps stay on the page")
     fd.add_argument("id")
     fd.add_argument("--to-library", action="store_true", help="send its apps to the App Library instead")
+    pn = sub.add_parser("pin", help="pin apps or folders in place, so optimizing and sorting leave them where they are")
+    ps = pn.add_subparsers(dest="action", required=True)
+    ps.add_parser("list", help="what is pinned in place")
+    ps.add_parser("add").add_argument("ids", nargs="+", help="bundle ids or folder ids of items on a page")
+    ps.add_parser("remove").add_argument("ids", nargs="+")
+    ps.add_parser("clear", help="unpin everything")
     u = sub.add_parser("ui", help="open the Homescreen app in your browser")
     u.add_argument("--port", type=int, default=8765)
     u.add_argument("--no-browser", action="store_true")

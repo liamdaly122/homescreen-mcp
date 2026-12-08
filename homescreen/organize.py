@@ -51,17 +51,21 @@ def by_color(lay: Layout, colors: dict[str, dict[str, Any]], keep_first_page: bo
         c = colors.get(n.id, {})
         fam = c.get("family", "unknown")
         return (COLOR_ORDER.index(fam) if fam in COLOR_ORDER else len(COLOR_ORDER), c.get("hue", 0))
+    held = lay.hold(1 if keep_first_page and lay.pages else 0)   # pinned items stay put
     start, fixed, loose = _split(lay, keep_first_page)
     pack(lay, fixed + sorted(loose, key=key), start)
+    lay.release(held)
 
 
 def alphabetical(lay: Layout, keep_first_page: bool = True, folders_first: bool = True) -> None:
+    held = lay.hold(1 if keep_first_page and lay.pages else 0)   # pinned items stay put
     start, fixed, loose = _split(lay, keep_first_page)
     widgets = [n for n in fixed if n.kind == "widget"]
     folders = sorted((n for n in fixed if n.kind == "folder"), key=lambda n: n.name.lower())
     apps = sorted(loose, key=lambda n: n.name.lower())
     pack(lay, widgets + (folders + apps if folders_first else sorted(folders + apps, key=lambda n: n.name.lower())),
          start)
+    lay.release(held)
 
 
 def sort_folder_contents(lay: Layout) -> None:
@@ -76,10 +80,13 @@ def into_folders(lay: Layout, groups: dict[str, list[str]], keep_first_page: boo
                  min_size: int = 2, compact: bool = False) -> dict[str, Any]:
     """groups: folder name -> app ids. Apps join an existing top-level folder of that name, or a
     new one when at least min_size apps share it. compact: afterwards close the holes the filed
-    apps left, so the pages that were touched fill up in order. Returns what happened."""
+    apps left, so the pages that were touched fill up in order. Items pinned in place are not
+    filed and keep their spot; other apps can still join a pinned folder. Returns what happened."""
     start = 1 if keep_first_page and lay.pages else 0
+    held = lay.hold(start)      # pinned items aren't filed, and come back exactly where they were
     allowed = {n.id for p in lay.pages[start:] for n in p if n.kind in ("app", "webclip")}
-    existing = {n.name.lower(): n for p in lay.pages for n in p if n.kind == "folder"}
+    existing = {n.name.lower(): n for n in [*(x for p in lay.pages for x in p), *(h["node"] for h in held["items"])]
+                if n.kind == "folder"}
     had = {n.name for n in existing.values()}
     filed: dict[str, list[str]] = {}
     for name, ids in groups.items():
@@ -107,6 +114,7 @@ def into_folders(lay: Layout, groups: dict[str, list[str]], keep_first_page: boo
     # pages the device laid out itself (iPad widget pages) only stay valid in their own shape
     if compact and filed and not any(sum(n.slots for n in p) > lay.page_slots for p in lay.pages[start:]):
         pack(lay, _pages_from(lay, start), start)
+    lay.release(held)
     return {"filed": filed, "count": sum(len(v) for v in filed.values()),
             "new_folders": sorted(set(filed) - set(had)), "pages": len(lay.pages)}
 
@@ -142,7 +150,7 @@ def category_groups(lay: Layout, categories: dict[str, str], keep_first_page: bo
     groups: dict[str, list[str]] = {}
     for p in lay.pages[start:]:
         for n in p:
-            if n.kind == "app" and categories.get(n.id):
+            if n.kind == "app" and categories.get(n.id) and n.id not in lay.locked:
                 groups.setdefault(categories[n.id], []).append(n.id)
     return groups
 
@@ -154,7 +162,7 @@ def type_groups(lay: Layout, types: dict[str, str], keep_first_page: bool = True
     groups: dict[str, list[str]] = {}
     for p in lay.pages[start:]:
         for n in p:
-            if n.kind == "app" and types.get(n.id):
+            if n.kind == "app" and types.get(n.id) and n.id not in lay.locked:
                 groups.setdefault(types[n.id], []).append(n.id)
     order = {t: i for i, t in enumerate(TYPES)}
     return dict(sorted(groups.items(), key=lambda kv: order.get(kv[0], len(order))))
