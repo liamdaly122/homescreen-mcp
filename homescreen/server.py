@@ -30,6 +30,9 @@ and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usag
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
 adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout, delete_layout.
 usage_trends, optimize_check and cleanup_suggestions only report.
+move_many moves several items in one step. "Most-used apps on page one" = optimize_by_usage (or
+total_efficiency to rebuild the pages). "Daily apps on page one, the rest in folders" =
+optimize_by_usage, then group_by_type with keep_first_page=True. A-Z = sort_alphabetically.
 set_app_type corrects an app's type for good. Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
 call icon_colors first; get_icons only for the few you can't judge."""
 
@@ -293,6 +296,14 @@ def load_layout(name: str) -> dict[str, Any]:
         return {"ok": True, **session().load_layout(name)}
     except LayoutError as e:
         return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
+def move_many(item_ids: list[str], target: str) -> dict[str, Any]:
+    """Move several items at once to the end of target ('dock', 'library', 'bank', 'page:N',
+    'folder:<id>[:N]'), in the order given, as one undo step. On a page, the ones that don't
+    fit go onto a new page added right after it, and a page the move empties is removed."""
+    return _edit(lambda lay: lay.place_many(item_ids, target))
 
 
 @mcp.tool()

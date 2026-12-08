@@ -314,7 +314,7 @@ function renderPages() {
   });
   const add = el("div", "add-page", "＋ New page");
   add.title = "Drop apps here to put them on a new page";
-  add.onclick = () => op("insert_page", { page: V.pages.length + 1 });
+  add.onclick = () => { if (sel.size < 2 && !boxed) op("insert_page", { page: V.pages.length + 1 }); };
   wireZone(add, { target: `page:${V.pages.length + 1}`, newPage: true });
   box.appendChild(add);
 }
@@ -487,6 +487,8 @@ function renderSelection() {
   const bar = $("#selection-bar");
   bar.hidden = sel.size === 0;
   $("#sel-count").textContent = `${sel.size} selected`;
+  $("#sel-hint").hidden = sel.size < 2;
+  document.body.classList.toggle("placing", sel.size > 1);
   $("#sel-library").disabled = V.library === null;
   $("#sel-unpin").hidden = ![...sel].some((i) => (findItem(i) || {}).pinned);
 }
@@ -610,7 +612,108 @@ function wireZone(node, ctx) {
     clearMarks();
     moveIds(ids, ctx.target, null);
   });
+  // with several selected, a click on a page, the dock, the App Bank or the App Library sends them there
+  node.addEventListener("click", (e) => {
+    if (sel.size < 2 || e.target.closest(".item, .widget, button, input")) return;
+    e.stopPropagation();
+    placeSelection(ctx.target);
+  });
 }
+
+// Selected ids in the order they sit in the layout, so they land in that order.
+function selectedInOrder() {
+  const out = [];
+  const walk = (list) => { for (const it of list || []) { if (sel.has(it.id)) out.push(it.id); for (const p of it.pages || []) walk(p); } };
+  walk(V.dock); V.pages.forEach(walk); walk(V.bank); walk(V.library);
+  for (const i of sel) if (!out.includes(i)) out.push(i);
+  return out;
+}
+
+async function placeSelection(target) {
+  const ids = selectedInOrder();
+  const where = target === "dock" ? "the dock" : target === "bank" ? "the App Bank" : target === "library" ? "the App Library"
+    : target.startsWith("page:") ? `page ${target.slice(5)}` : "the folder";
+  if (target === "library") {
+    const bad = ids.map(findItem).filter((it) => it && it.kind !== "app" && it.kind !== "webclip");
+    if (bad.length) return toast("Only apps can go to the App Library", "error");
+  }
+  const n = target.startsWith("page:") ? +target.slice(5) : 0, isNew = n === V.pages.length + 1;
+  const page = n && !isNew ? V.pages[n - 1] : null;
+  const free = page ? V.slots.page - page.filter((it) => !sel.has(it.id)).reduce((a, it) => a + (it.slots || 1), 0) : Infinity;
+  if (!(await op("place_many", { ids, target }))) return;
+  sel.clear();
+  render();
+  toast(isNew ? `Moved ${ids.length} to a new page`
+    : free <= 0 ? `Page ${n} is full, so the ${ids.length} went onto a new page after it`
+    : free < ids.length ? `Moved ${free} to page ${n}. The other ${ids.length - free} didn't fit and are on a new page after it.`
+    : `Moved ${ids.length} to ${where}`);
+}
+
+// ---- drag a box around icons to select them ---------------------------------------------
+
+let boxed = false;      // a box was just drawn: the click that ends it must not do anything else
+(() => {
+  const board = $("#board");
+  let start = null, box = null, keep = null, last = null, timer = null;
+  const hits = (r) => {
+    const now = new Set(keep);
+    for (const n of board.querySelectorAll(".item[data-id]")) {
+      const b = n.getBoundingClientRect();
+      if (b.right > r.x0 && b.left < r.x1 && b.bottom > r.y0 && b.top < r.y1) now.add(n.dataset.id);
+    }
+    for (const n of board.querySelectorAll(".item[data-id]")) n.classList.toggle("selected", now.has(n.dataset.id));
+    sel.clear();
+    for (const i of now) sel.add(i);
+    renderSelection();
+  };
+  const draw = () => {
+    if (!start || !last) return;
+    const br = board.getBoundingClientRect();
+    const sx = start.x - board.scrollLeft + br.left, sy = start.y - board.scrollTop + br.top;   // where the drag began, now
+    const r = { x0: Math.min(sx, last.x), x1: Math.max(sx, last.x), y0: Math.min(sy, last.y), y1: Math.max(sy, last.y) };
+    if (!box) {
+      if (r.x1 - r.x0 < 6 && r.y1 - r.y0 < 6) return;
+      box = el("div", "marquee");
+      document.body.appendChild(box);
+      document.body.classList.add("boxing");
+    }
+    const cx0 = Math.max(r.x0, br.left), cy0 = Math.max(r.y0, br.top), cx1 = Math.min(r.x1, br.right), cy1 = Math.min(r.y1, br.bottom);
+    Object.assign(box.style, { left: cx0 + "px", top: cy0 + "px", width: Math.max(0, cx1 - cx0) + "px", height: Math.max(0, cy1 - cy0) + "px" });
+    hits(r);
+  };
+  const edge = () => {       // keep going when the pointer is near the top or bottom of the board
+    if (!box || !last) return;
+    const br = board.getBoundingClientRect();
+    const d = last.y < br.top + 36 ? -14 : last.y > br.bottom - 36 ? 14 : 0;
+    if (d) { board.scrollTop += d; draw(); }
+  };
+  const end = () => {
+    if (!start) return;
+    clearInterval(timer);
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", end);
+    const drew = !!box;
+    if (box) box.remove();
+    document.body.classList.remove("boxing");
+    start = box = keep = last = null;
+    if (drew) { boxed = true; setTimeout(() => { boxed = false; }, 0); render(); }
+  };
+  const move = (e) => { last = { x: e.clientX, y: e.clientY }; draw(); };
+  board.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !V || !V.loaded || (window.Tour && window.Tour.active)) return;
+    if (e.target.closest(".item, .widget, button, input, a, label, .nudge, .add-page")) return;
+    const br = board.getBoundingClientRect();
+    if (e.clientX > br.left + board.clientWidth || e.clientY > br.top + board.clientHeight) return;   // the scrollbar
+    start = { x: e.clientX - br.left + board.scrollLeft, y: e.clientY - br.top + board.scrollTop };
+    keep = new Set(e.shiftKey || e.metaKey || e.ctrlKey ? sel : []);
+    last = { x: e.clientX, y: e.clientY };
+    timer = setInterval(edge, 30);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", end);
+  });
+  // the click a finished box produces lands on whatever is under it; swallow it
+  document.addEventListener("click", (e) => { if (boxed) { boxed = false; e.stopPropagation(); e.preventDefault(); } }, true);
+})();
 
 async function moveIds(ids, target, before) {
   if (target === "library") {
@@ -1623,7 +1726,8 @@ function openHelp(start) {
     ["basics", "The basics", "Everything here is a draft. Nothing reaches your device until you apply.", [
       ["Move an icon", "Drag it. Drop on the edge of another icon to put it beside that one."],
       ["Make a folder", "Drop one app onto the middle of another, or onto a folder."],
-      ["Select several", "⌘-click icons, then choose New folder or To App Library."],
+      ["Select several", "Drag a box around icons, or ⌘-click them. Hold ⇧ to add to what's selected."],
+      ["Move several at once", "With two or more selected, click a page, the dock, the App Bank or the App Library to send them there. Or drag any one of them."],
       ["Edit a folder", "Click it to rename it, add pages, ungroup it or delete it."],
       ["Set things aside", "Park icons in the App Bank at the bottom while you rearrange."],
     ]],
@@ -1647,7 +1751,7 @@ function openHelp(start) {
       ["Wi-Fi", "Turn it on in the device menu to work without the cable."],
     ]],
     ["keys", "Shortcuts", "", [
-      ["⌘Z", "Undo"], ["⇧⌘Z", "Redo"], ["⌘F", "Search"], ["⌘-click", "Select several"],
+      ["⌘Z", "Undo"], ["⇧⌘Z", "Redo"], ["⌘F", "Search"], ["⌘-click", "Select several"], ["Drag on a blank spot", "Select with a box"],
       ["⌥-drop", "Swap two icons"], ["Delete", "Send the selection to the App Library"], ["Esc", "Clear the selection or close a folder"],
     ]],
     ["settings", "Settings", "", null],

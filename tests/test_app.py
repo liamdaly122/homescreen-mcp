@@ -917,3 +917,99 @@ def test_mcp_tools_for_deleting_layouts_and_snoozing(dict_phone, tmp_path, monke
     assert server.snooze_optimize_suggestion(7) == {"ok": True, "hidden_for_days": 7, "showing_now": False}
     assert server.snooze_optimize_suggestion(0)["showing_now"] is True
     assert server.snooze_optimize_suggestion(500)["ok"] is False
+
+
+def test_place_many_fills_the_page_then_spills_onto_a_new_one(dict_phone, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(dict_phone[0]))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    import homescreen.config as config
+    import homescreen.ui as ui
+    importlib.reload(config)
+    importlib.reload(ui)
+    c = TestClient(ui.app, base_url="http://127.0.0.1")
+    h = {"X-Token": ui.TOKEN}
+    op = lambda op_, **args: c.post("/api/op", json={"op": op_, "args": args}, headers=h)
+    v = c.post("/api/read", json={}, headers=h).json()
+    cap = v["slots"]["page"]
+    used = lambda page: sum(it.get("slots", 1) for it in page)
+    ids = lambda page: [it["id"] for it in page]
+    assert len(v["pages"]) >= 2
+    free = cap - used(v["pages"][0])
+    movers = [it["id"] for it in v["pages"][-1] if it["kind"] == "app"]
+    if len(v["pages"]) > 2:
+        movers += [it["id"] for it in v["pages"][-2] if it["kind"] == "app"]
+    movers = movers[:free + 3]
+    assert len(movers) == free + 3, "fixture needs enough loose apps to overflow page 1"
+    before = len(v["pages"])
+    r = op("place_many", ids=movers, target="page:1")
+    assert r.status_code == 200, r.text
+    w = r.json()
+    assert len(w["pages"]) == before + 1                                   # one page added, right after page 1
+    assert ids(w["pages"][0])[-free:] == movers[:free] if free else True    # page 1 filled, in order
+    assert ids(w["pages"][1]) == movers[free:]                              # the rest on the new page 2
+    assert all(used(p) <= cap for p in w["pages"])                          # nothing overfull
+    assert not [p for p in w["diff"]["problems"] if "needs" in p]
+    everything = lambda view: sorted(i for p in view["pages"] for i in ids(p))
+    assert everything(w) == everything(v)                                   # nothing lost or doubled
+    # other targets: plain moves, and one undo step takes the whole thing back
+    assert op("undo").json()["pages"] == v["pages"]
+    two = movers[:2]
+    assert ids(op("place_many", ids=two, target="bank").json()["bank"])[-2:] == two
+    op("undo")
+    n = len(v["pages"])
+    x = op("place_many", ids=two, target=f"page:{n + 1}").json()            # the New page tile
+    assert len(x["pages"]) == n + 1 and ids(x["pages"][-1]) == two
+    assert op("place_many", ids=two, target=f"page:{n + 9}").status_code == 400
+    op("undo")
+    # emptying a page by moving all of it away removes that page instead of leaving it blank
+    last = ids(v["pages"][-1])
+    assert not any(it["kind"] == "widget" for it in v["pages"][-1])
+    y = op("place_many", ids=last, target=f"page:{n + 1}").json()
+    assert len(y["pages"]) == n and ids(y["pages"][-1]) == last
+    assert not [p for p in y["diff"]["problems"] if "empty" in p]
+
+
+def test_mcp_move_many_and_the_prompts_an_agent_is_likely_to_get(dict_phone, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(dict_phone[0]))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    import homescreen.config as config
+    import homescreen.server as server
+    importlib.reload(config)
+    importlib.reload(server)
+    from homescreen import usage
+    run(server.read_phone())
+    names = {t.name for t in run(server.mcp.list_tools())}
+    # one tool for each thing the editor's feature list promises an assistant can do
+    assert {"move_many", "sort_alphabetically", "group_by_type", "sort_by_color", "optimize_by_usage", "total_efficiency",
+            "create_folder", "rename_folder", "delete_folder", "dissolve_folder", "list_backups", "restore",
+            "undo", "redo", "render_preview", "diff"} <= names
+    assert len(names) == 51
+    s = config.session()
+    lay = s.require()
+    leaves = lambda: sorted(s.require().leaf_ids())
+    start = leaves()
+    loose = [n.id for p in lay.pages[1:] for n in p if n.kind != "widget"][:3]
+    assert len(loose) >= 2
+    before = [[n.id for n in p] for p in lay.pages]
+    r = server.move_many(loose, "page:1")
+    assert r.get("ok", True) is not False, r
+    now = s.require()
+    where = {n.id: k for k, page in enumerate(now.pages, 1) for n in page}
+    assert all(where[i] in (1, 2) for i in loose)                          # on page 1, or the page added after it
+    assert all(sum(n.slots for n in p) <= now.page_slots for p in now.pages) and all(now.pages)
+    assert leaves() == start
+    server.undo()
+    assert [[n.id for n in p] for p in s.require().pages] == before                # one undo step
+    # "put my apps in alphabetical order", "sort my apps into folders by type": nothing lost either way
+    for call in (lambda: server.sort_alphabetically(), lambda: run(server.group_by_type())):
+        call()
+        assert leaves() == start and not [p for p in s.require().validate() if "item set" in p]
+        server.reset_draft()
+    # "daily apps on page one, the rest in folders" = optimize, then group and leave page 1 alone
+    s.usage = {"ok": True, "source": "mac", "days": 30,
+               "opens": {c.bundle_id: 40 for n in s.require().pages[-1] for c in usage._leaves(n) if c.bundle_id}}
+    run(server.optimize_by_usage())
+    page1 = [n.id for n in s.require().pages[0]]
+    run(server.group_by_type(keep_first_page=True))
+    assert [n.id for n in s.require().pages[0]] == page1 and leaves() == start

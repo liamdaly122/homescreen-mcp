@@ -90,7 +90,7 @@ window.Tour = (() => {
       const count = el("span", "tour-count");
       const upd = (last) => {
         const n = plan().length;
-        const mins = n <= 8 ? "a minute" : n <= 13 ? "two minutes" : "three minutes";
+        const mins = n <= 8 ? "a minute" : n <= 14 ? "two minutes" : "three minutes";
         count.textContent = goals.size ? `${n} steps, about ${mins}` : `Full tour: ${n} steps, about ${mins}`;
         art.show(last && goals.has(last) ? last : [...goals].pop() || "jumble");
       };
@@ -180,6 +180,9 @@ window.Tour = (() => {
       s.push({ target: () => [$("#pages .item.folder") || $("#pages .item")], side: "right",
         title: "Folders work like on the phone",
         body: "Drop one app on the middle of another to make a folder, or onto a folder to put it inside. Click a folder to rename it, add pages or delete it." });
+      s.push({ target: () => [document.querySelectorAll("#pages .page")[1] || $("#pages .page")], side: "right",
+        title: "Move lots of apps at once",
+        body: "Drag a box around the icons you want, starting on a blank spot, or ⌘-click them. Then click the page they should go to. If the page fills up, the rest go onto a new page after it." });
       s.push({ target: () => [$("#library-panel .lib-head"), $("#library")], side: "left",
         title: "The App Library",
         body: "Apps here are still installed but off your Home Screen. Drag an app in to hide it, or out to bring it back." });

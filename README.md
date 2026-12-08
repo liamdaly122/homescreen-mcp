@@ -21,7 +21,8 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 - **App Library that stays put.** Apps you keep only in the App Library stay there when you apply, and you can drag apps into or out of it. Most tools get this wrong ([why](#why-other-tools-dump-app-library-apps-onto-your-home-screen)).
 - **App Bank** to park apps, folders or widgets while you rearrange.
 - **Folders:** create, rename, ungroup or delete. Deleting can put the apps back on the page or send them to the App Library.
-- **Undo and redo** for every change, multi-select, search, and swap (⌥-drop).
+- **Move lots of apps at once.** Drag a box around them (or ⌘-click each one), then click the page, dock, App Bank or App Library they should go to. If a page fills up, the rest go onto a new page after it.
+- **Undo and redo** for every change (⌘Z), search, and swap (⌥-drop).
 
 ### Let it arrange for you
 
@@ -69,7 +70,7 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
 - **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
 - **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
-- **AI assistant (MCP):** 50 tools so Claude (or any MCP client) can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
+- **AI assistant (MCP):** 51 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
 - **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | layouts | wifi | trends | cleanup | doctor | version | probe | ui`.
 
 <img alt="The guided tour's first screen: pick what you want to do" src="docs/tour.png">
@@ -128,9 +129,16 @@ or to Claude Desktop (`claude_desktop_config.json`):
 ```json
 { "mcpServers": { "homescreen": { "command": "homescreen-mcp" } } }
 ```
-Then ask things like *"organize my apps by color"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
+or to Codex (`~/.codex/config.toml`):
+```toml
+[mcp_servers.homescreen]
+command = "homescreen-mcp"
+```
+With the app instead of the Python package, use `/Applications/Homescreen.app/Contents/Resources/engine/engine` as the command and `mcp` as its one argument (`args = ["mcp"]` in the Codex file).
 
-The 50 tools cover what the editor does: reading and moving things, both optimizers, folders by type, saved layouts (save, load, delete, export, import), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
+Then ask things like *"put my apps in alphabetical order"*, *"organize my apps by color"*, *"daily apps on page one, the rest in folders"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
+
+The 51 tools cover what the editor does: reading and moving things (one at a time or several at once), both optimizers, folders by type, saved layouts (save, load, delete, export, import), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
 
 The assistant edits a draft. You apply it in the app (`homescreen ui`, then Review & Apply) or with `homescreen apply <token>`. To let the assistant apply by itself, start the server with `HOMESCREEN_ALLOW_APPLY=1`.
 
@@ -141,6 +149,7 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Usage-based arranging | One mode that refills the pages | **Optimize** (pages keep their shape) and **Total Efficiency** (merges, removes and adds pages; optional unused apps to the App Library; optional dock fill) |
 | Usage window | All memory reports on the device | The last 30 days, from either source |
 | Folders by type | App Store category lookup (network) in the editor | **Offline grouping by type** in the editor and as one MCP tool (`group_by_type`); large groups split across folder pages; the holes left behind are closed |
+| Moving several apps | ⌘-click, then drag | Also **drag a box to select** and **click where they go**, with overflow onto a new page; `move_many` over MCP |
 | Folder management | Create, rename, remove | Also **delete with apps to the App Library**, a `homescreen folder` command, and a `delete_folder` MCP tool |
 | Preview | List of moves in the apply dialog | **Every page before and after, side by side**, in the editor and in `homescreen preview`, with a changed-pages filter and a page-by-page view |
 | Organize actions | Change the draft at once | **Show the result first**, with Cancel; an unused-apps checklist; an editable list of proposed folders |

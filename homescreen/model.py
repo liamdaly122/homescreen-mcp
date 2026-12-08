@@ -415,6 +415,29 @@ class Layout:
             index = ids.index(before)
         dest.insert(len(dest) if index is None else max(0, min(index, len(dest))), node)
 
+    def place_many(self, ids: list[str], target: str) -> None:
+        """Move several items to the end of target, in the order given. On a page, the ones that
+        don't fit go onto a new page added right after it, so no page is left overfull, and a
+        page the move empties is removed."""
+        if not target.startswith("page:"):
+            for i in ids:
+                self.move(i, target)
+            return
+        cur = int(target.split(":", 1)[1])
+        had = [p for p in self.pages if p]        # pages with something on them before the move
+        self._target(target)                      # checks the number; "one past the end" adds the page
+        for i in ids:
+            node = self.get(i)
+            used = sum(n.slots for n in self.pages[cur - 1] if n.id != i)
+            if used and used + node.slots > self.page_slots:
+                cur += 1
+                self.insert_page(cur)
+            self.move(i, f"page:{cur}")
+        # a page this move emptied would stay on the phone as a blank page, so it goes
+        for k in range(len(self.pages), 0, -1):
+            if not self.pages[k - 1] and any(self.pages[k - 1] is p for p in had):
+                self.delete_page(k)
+
     def swap(self, a: str, b: str) -> None:
         """Trade the places of two items."""
         na, nb = self.get(a), self.get(b)

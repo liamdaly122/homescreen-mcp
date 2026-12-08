@@ -647,3 +647,14 @@ input[type=checkbox] { accent-color: var(--accent); }
 @media (max-width: 560px) { .help { grid-template-columns: 1fr; height: auto; } .help-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); padding: 10px; } .help-nav button:last-child { margin-top: 0; } }
 @media (prefers-reduced-motion: reduce) { .menu, .modal, .modal-card, .toast, .floating { animation: none; } button, .item .tile, .hbar u { transition: none; } }
 @media (max-width: 900px) { #search { width: 130px; } .brand span { display: none; } }
+
+/* ---- box selection and click-to-place ---- */
+.marquee { position: fixed; z-index: 40; pointer-events: none; border: 1.5px solid var(--accent); border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent); }
+body.boxing { user-select: none; -webkit-user-select: none; cursor: crosshair; }
+body.boxing .item { pointer-events: none; }
+.floating .sel-hint { font-weight: 400; color: var(--muted); padding-left: 0; }
+body.placing .page, body.placing .add-page, body.placing #dock, body.placing #bank, body.placing #library, body.placing .fpage { cursor: copy; }
+body.placing .item, body.placing .widget { cursor: pointer; }
+body.placing .page:hover, body.placing .add-page:hover { box-shadow: 0 0 0 2px var(--accent); }
+body.placing #dock:hover, body.placing #bank:hover { box-shadow: 0 0 0 2px var(--accent); border-radius: 18px; }
