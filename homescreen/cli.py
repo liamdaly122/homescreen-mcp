@@ -71,6 +71,36 @@ async def run(args: argparse.Namespace) -> int:
         elif args.action == "delete":
             s.delete_layout(args.name)
             print(f"deleted {args.name}")
+        elif args.action == "export":
+            print(s.export_layout(args.name, args.path)["path"])
+        elif args.action == "import":
+            from pathlib import Path
+            _print(s.import_layout(Path(args.name).expanduser().read_bytes()))
+    elif args.cmd == "wifi":
+        if not hasattr(s.source, "wifi"):
+            print("this source has no Wi-Fi switch")
+            return 1
+        w = await (s.source.set_wifi(args.state == "on") if args.state in ("on", "off") else s.source.wifi())
+        print(f"Wi-Fi connection is {'on' if w['enabled'] else 'off'}; connected now over {w['connection']}")
+        if args.state == "on":
+            print("You can unplug the cable. Keep the device awake and on the same network as this Mac.")
+    elif args.cmd == "trends":
+        _print(s.trends())
+    elif args.cmd == "cleanup":
+        s.require()
+        if not (s.usage or {}).get("ok"):
+            try:
+                await s.load_device_usage()
+            except Exception:
+                pass
+            if not (s.usage or {}).get("ok"):
+                s.load_usage()
+        r = await s.cleanup()
+        mb = lambda b: f"{b / 1e6:8.0f} MB" if r["sizes"] else ""
+        for x in r["items"]:
+            print(f"{mb(x['bytes'])}  {x['name']}  ({x['where']})")
+        print(f"{len(r['items'])} apps with no recorded use in {r['days']} days"
+              + (f", {r['total_bytes'] / 1e9:.1f} GB in all" if r["sizes"] else "") + ". Nothing was removed.")
     elif args.cmd == "version":
         from . import __version__, updates
         print(f"homescreen {__version__}")
@@ -164,6 +194,14 @@ def main() -> None:
     ls.add_parser("list")
     for act in ("save", "load", "delete"):
         ls.add_parser(act).add_argument("name")
+    ex = ls.add_parser("export", help="write a saved layout to a file")
+    ex.add_argument("name")
+    ex.add_argument("path", nargs="?", help="file or folder (default: Downloads)")
+    ls.add_parser("import", help="add a layout file to the saved layouts").add_argument("name", metavar="file")
+    wf = sub.add_parser("wifi", help="let the device connect without the cable (pair by cable first)")
+    wf.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
+    sub.add_parser("trends", help="how usage and swipes changed between readings")
+    sub.add_parser("cleanup", help="list apps with no recorded use and the storage they take (removes nothing)")
     f = sub.add_parser("folder", help="list, create, rename or delete folders in the draft")
     fs = f.add_subparsers(dest="action", required=True)
     fs.add_parser("list", help="folders in the draft, with their ids")

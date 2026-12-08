@@ -448,3 +448,45 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
   .tour *, .tour *::before, .tour *::after { animation: none !important; transition: none !important; }
   .tour-card > * { opacity: 1 !important; }
 }
+
+/* 1.4: nudge, Wi-Fi switch, trends, clean-up, layout files */
+.nudge { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px; border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.nudge-text { flex: 1; min-width: 240px; }
+.nudge-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent); }
+.nudge .link { color: var(--muted); font-size: 12px; text-decoration: none; }
+.usage-actions.more { margin: 0 0 10px; }
+.wifi-row { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-top: 1px solid var(--line); margin-top: 4px; max-width: 300px; cursor: pointer; }
+.wifi-row .t { display: flex; flex-direction: column; gap: 2px; white-space: normal; }
+.wifi-row small { color: var(--muted); }
+.lay-import { display: flex; gap: 10px; align-items: center; margin-top: 10px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; }
+.lay-import.over { border-color: var(--accent); background: var(--drop); }
+.lay-import .note { margin: 0; }
+#modal-body h3 { font-size: 13px; margin: 14px 0 6px; }
+#modal-body h4 { font-size: 12px; margin: 0 0 4px; color: var(--muted); font-weight: 600; }
+.chart { position: relative; max-width: 680px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.c-grid { stroke: var(--line); stroke-width: 1; }
+.c-axis { fill: var(--muted); font-size: 11px; }
+.c-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.c-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.c-dot.on { r: 6; }
+.c-apply { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.c-cross { stroke: var(--muted); stroke-width: 1; }
+.chart-tip { position: absolute; transform: translate(10px, -120%); background: var(--fg); color: var(--panel); border-radius: 8px; padding: 5px 9px;
+  display: flex; flex-direction: column; font-size: 11px; pointer-events: none; white-space: nowrap; }
+.chart-tip.flip { transform: translate(calc(-100% - 10px), -120%); }
+.chart-tip b { font-size: 12px; }
+.chart-table { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.chart-table table { border-collapse: collapse; margin-top: 6px; color: var(--fg); }
+.chart-table th, .chart-table td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--line); }
+.trend-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.trend-cols ul.top { list-style: none; margin: 0; padding: 0; }
+.trend-cols .top li { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 12px; }
+.trend-cols .top .tile { width: 22px; height: 22px; border-radius: 6px; flex: none; overflow: hidden; background: var(--tile); display: grid; place-items: center; font-size: 11px; color: #fff; }
+.trend-cols .top .tile img { width: 100%; height: 100%; display: block; }
+.trend-cols .top .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trend-cols .top .w { color: var(--muted); white-space: nowrap; }
+@media (max-width: 620px) { .trend-cols { grid-template-columns: 1fr; } }
+.pick-list.clean .pick-row { cursor: default; }
+.pick-list.clean .sz { min-width: 64px; text-align: right; }

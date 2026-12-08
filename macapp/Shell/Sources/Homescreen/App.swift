@@ -171,6 +171,15 @@ struct WebView: NSViewRepresentable {
             completionHandler(a.runModal() == .alertFirstButtonReturn)
         }
 
+        // <input type="file">: used to import a layout file
+        func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            panel.canChooseDirectories = false
+            panel.begin { result in completionHandler(result == .OK ? panel.urls : nil) }
+        }
+
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             webView.reload()
         }

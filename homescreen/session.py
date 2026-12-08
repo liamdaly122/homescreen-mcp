@@ -179,7 +179,7 @@ class Session:
         return self.dir / "settings.json"
 
     def settings(self) -> dict[str, Any]:
-        return {"auto_update_check": False, "tour_done": False, **self._json_file(self.settings_path, {})}
+        return {"auto_update_check": False, "tour_done": False, "nudge": True, **self._json_file(self.settings_path, {})}
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
         s = self.settings()
@@ -237,6 +237,62 @@ class Session:
             blob["library"] = lay.to_library()
         self._layout_file(name).write_bytes(plistlib.dumps(blob, fmt=plistlib.FMT_BINARY))
         return {"name": blob["name"], "pages": len(lay.pages)}
+
+    # A saved layout as a file, to move to another Mac or hand to someone. It is the saved
+    # layout itself plus a marker and where it came from; importing reads nothing else from it.
+
+    FILE_KIND, FILE_EXT, FILE_MAX = "homescreen-layout", ".homescreenlayout", 8 * 1024 * 1024
+
+    def export_layout(self, name: str, to: str | Path | None = None) -> dict[str, Any]:
+        f = self._layout_file(name)
+        if not f.exists():
+            raise LayoutError(f"no saved layout named {name!r}")
+        blob = plistlib.loads(f.read_bytes())
+        blob.update({"kind": self.FILE_KIND, "version": 1, "model": (self.info or {}).get("ProductType") or "",
+                     "grid": self.grid.to_dict()})
+        to = Path(to).expanduser() if to else Path.home() / "Downloads"
+        if to.is_dir() or not to.suffix:
+            to.mkdir(parents=True, exist_ok=True)
+            base, n = _safe(blob.get("name") or name), 1
+            out = to / f"{base}{self.FILE_EXT}"
+            while out.exists():
+                n += 1
+                out = to / f"{base} {n}{self.FILE_EXT}"
+        else:
+            out = to
+        out.write_bytes(plistlib.dumps(blob, fmt=plistlib.FMT_XML))
+        return {"name": blob.get("name") or name, "path": str(out)}
+
+    def import_layout(self, data: bytes, name: str | None = None) -> dict[str, Any]:
+        """Add a layout file to this device's saved layouts. The file is only parsed and
+        checked; nothing in the draft changes until the layout is loaded."""
+        if len(data) > self.FILE_MAX:
+            raise LayoutError("that file is too large to be a layout")
+        try:
+            blob = plistlib.loads(data)
+            if not isinstance(blob, dict) or blob.get("kind") != self.FILE_KIND or not isinstance(blob.get("state"), list):
+                raise ValueError
+            probe = Layout(blob["state"], library=blob.get("library"))
+        except Exception:
+            raise LayoutError("that isn't a Homescreen layout file") from None
+        if int(blob.get("version") or 1) > 1:
+            raise LayoutError("that layout was made by a newer version of Homescreen")
+        base = (name or str(blob.get("name") or "")).strip()[:60] or "Imported layout"
+        taken = {x["name"].lower() for x in self.saved_layouts()}
+        final, n = base, 1
+        while final.lower() in taken or self._layout_file(final).exists():
+            n += 1
+            final = f"{base} {n}"
+        keep = {"name": final, "saved": str(blob.get("saved") or ""), "state": blob["state"],
+                "pins": {str(k): int(v) for k, v in (blob.get("pins") or {}).items()}}
+        if isinstance(blob.get("library"), list):
+            keep["library"] = blob["library"]
+        self._layout_file(final).write_bytes(plistlib.dumps(keep, fmt=plistlib.FMT_BINARY))
+        theirs, mine = blob.get("grid") or {}, self.grid.to_dict()
+        return {"name": final, "pages": len(blob["state"]) - 1,
+                "apps": sum(1 for x in probe.nodes.values() if x.kind in ("app", "webclip")),
+                "from_model": str(blob.get("model") or ""),
+                "other_grid": bool(theirs) and any(theirs.get(k) != mine.get(k) for k in ("cols", "rows"))}
 
     def delete_layout(self, name: str) -> None:
         f = self._layout_file(name)
@@ -453,6 +509,7 @@ class Session:
         lay = self.require()
         known = {n.bundle_id for n in lay.nodes.values() if n.bundle_id}
         self.usage = usage.load(known, days)
+        self._record_usage()
         return self.usage
 
     async def load_device_usage(self) -> dict[str, Any]:
@@ -466,7 +523,155 @@ class Session:
         apps = await self.source.installed_apps()
         known = {n.bundle_id for n in lay.nodes.values() if n.bundle_id}
         self.usage = usage.from_memory_reports(files, apps, known)
+        self._record_usage()
         return self.usage
+
+    # ---- usage history -----------------------------------------------------------
+    # One record per day and source each time usage is read, and one per apply, kept per
+    # device on this Mac. Trends compare the newest record with an older one.
+
+    def _now(self) -> dt.datetime:
+        return dt.datetime.now()
+
+    def _history(self, kind: str) -> list[dict[str, Any]]:
+        rows = self._json_file(self._dev_dir("history") / f"{kind}.json", [])
+        return rows if isinstance(rows, list) else []
+
+    def _write_history(self, kind: str, rows: list[dict[str, Any]]) -> None:
+        (self._dev_dir("history") / f"{kind}.json").write_text(json.dumps(rows[-400:]))
+
+    def _record_usage(self) -> None:
+        from . import usage
+        u = self.usage
+        if not u or not u.get("ok") or self.layout is None:
+            return
+        counts, unit = usage.measure(u)
+        src = self.layout.original()
+        now = self._now()
+        row = {"date": now.date().isoformat(), "t": int(now.timestamp()), "source": u.get("source", "mac"),
+               "unit": unit, "days": u.get("days"), "counts": {b: c for b, c in counts.items() if c > 0},
+               "swipes": usage.swipes(src, u["opens"]), "taps": usage.folder_taps(src, u["opens"]),
+               "pages": len(src.pages)}
+        rows = [r for r in self._history("usage") if (r.get("date"), r.get("source")) != (row["date"], row["source"])]
+        self._write_history("usage", rows + [row])
+        self._json_write(self._dev_dir("prefs") / "usage-source.json", {"source": row["source"]})
+
+    def _json_write(self, path: Path, value: Any) -> None:
+        path.write_text(json.dumps(value))
+
+    def usage_source(self) -> str | None:
+        """The usage source this device was last read with ('device' or 'mac'), if any."""
+        return self._json_file(self._dev_dir("prefs") / "usage-source.json", {}).get("source")
+
+    def _record_apply(self, before: int, after: int, pages: int) -> None:
+        now = self._now()
+        self._write_history("applies", self._history("applies") + [
+            {"date": now.date().isoformat(), "t": int(now.timestamp()), "swipes_before": before,
+             "swipes_after": after, "pages": pages}])
+
+    def trends(self, top: int = 6) -> dict[str, Any]:
+        """How usage and swipes have moved between the times usage was read."""
+        rows = self._history("usage")
+        applies = self._history("applies")
+        out: dict[str, Any] = {"ok": False, "readings": len(rows), "applies": applies[-20:],
+                               "series": [{k: r.get(k) for k in ("date", "swipes", "taps", "source", "pages")} for r in rows]}
+        if not rows:
+            return {**out, "error": "No usage has been read for this device yet."}
+        last = rows[-1]
+        same = [r for r in rows[:-1] if r.get("source") == last.get("source")]
+        out["series"] = [s for s in out["series"] if s["source"] == last.get("source")]
+        out.update(unit=last.get("unit"), source=last.get("source"), latest=last.get("date"))
+        if not same:
+            return {**out, "error": "Trends appear once usage has been read on two different days."}
+        week = (dt.date.fromisoformat(last["date"]) - dt.timedelta(days=7)).isoformat()
+        older = [r for r in same if r["date"] <= week]
+        prev = older[-1] if older else same[0]
+        names = {n.bundle_id or n.id: n.name for n in self.layout.nodes.values()} if self.layout else {}
+        now_c, then_c = last.get("counts") or {}, prev.get("counts") or {}
+        moves = [{"id": b, "name": names.get(b, b), "now": now_c.get(b, 0), "then": then_c.get(b, 0),
+                  "change": now_c.get(b, 0) - then_c.get(b, 0)}
+                 for b in set(now_c) | set(then_c) if not names or b in names]
+        up = sorted((m for m in moves if m["change"] > 0), key=lambda m: -m["change"])
+        down = sorted((m for m in moves if m["change"] < 0), key=lambda m: m["change"])
+        return {**out, "ok": True, "since": prev["date"], "rising": up[:top], "falling": down[:top],
+                "new": [m["name"] for m in up if m["then"] == 0][:top],
+                "quiet": [m["name"] for m in down if m["now"] == 0][:top],
+                "swipes_then": prev.get("swipes"), "swipes_now": last.get("swipes")}
+
+    # ---- a nudge to optimise again -----------------------------------------------
+
+    NUDGE_PCT, NUDGE_SWIPES = 10, 25
+
+    def potential(self) -> dict[str, Any] | None:
+        """What Optimize would save on the draft as it stands, from the usage loaded now."""
+        from . import usage
+        lay, u = self.layout, self.usage
+        if lay is None or not u or not u.get("ok") or lay.bank:
+            return None
+        key = (lay.token(), id(u))
+        if getattr(self, "_potential", (None, None))[0] != key:
+            try:
+                trial = Layout(lay.to_state(), lay.page_slots, lay.dock_slots, library=lay.to_library(), grid=self.grid)
+                res = usage.optimize(trial, u["opens"])
+                before, after = usage.swipes(lay, u["opens"]), usage.swipes(trial, u["opens"])
+                val = {"saved": max(0, before - after), "pct": round((before - after) * 100 / before) if before else 0,
+                       "swipes": before, "days": u.get("days")}
+                del res
+            except Exception:
+                val = None
+            self._potential = (key, val)
+        return self._potential[1]
+
+    def nudge(self) -> dict[str, Any] | None:
+        """Worth telling the person about? Only for an untouched draft, a saving that matters,
+        and not while they have asked not to be reminded."""
+        p = self.potential()
+        if not p or not self.settings().get("nudge", True) or self.layout.diff()["items_moved"]:
+            return None
+        if p["pct"] < self.NUDGE_PCT or p["saved"] < self.NUDGE_SWIPES:
+            return None
+        if self._json_file(self._dev_dir("prefs") / "nudge.json", {}).get("until", 0) > self._now().timestamp():
+            return None
+        applies = self._history("applies")
+        return {**p, "last_apply": applies[-1]["date"] if applies else None}
+
+    def snooze_nudge(self, days: int = 7) -> None:
+        self._json_write(self._dev_dir("prefs") / "nudge.json",
+                         {"until": int((self._now() + dt.timedelta(days=days)).timestamp())})
+
+    # ---- clean-up suggestions ----------------------------------------------------
+
+    async def cleanup(self) -> dict[str, Any]:
+        """Apps with no recorded use in the usage window, largest first, with the storage each
+        takes when the device reports it. A list to read: nothing is removed or changed."""
+        from . import usage
+        lay, u = self.require(), self.usage
+        if not u or not u.get("ok"):
+            raise LayoutError("read app usage first")
+        counts, unit = usage.measure(u)
+        sizes: dict[str, dict[str, Any]] | None = None
+        if hasattr(self.source, "app_sizes"):
+            try:
+                sizes = await self.source.app_sizes()
+            except Exception:
+                sizes = None
+        where, keep = lay.positions(), set(self.protected())
+        items = []
+        for n in lay.nodes.values():
+            b = n.bundle_id
+            if n.kind != "app" or not b or counts.get(b, 0) > 0 or b in keep or n.id in keep:
+                continue
+            if sizes is not None and b not in sizes:
+                continue        # built in, or not a user-installed app: nothing to reclaim
+            if sizes is None and b.startswith("com.apple."):
+                continue
+            s = (sizes or {}).get(b) or {}
+            app, data = int(s.get("StaticDiskUsage") or 0), int(s.get("DynamicDiskUsage") or 0)
+            items.append({"id": n.id, "name": n.name, "where": where.get(n.id, ""), "app_bytes": app,
+                          "data_bytes": data, "bytes": app + data})
+        items.sort(key=lambda x: (-x["bytes"], x["name"].lower()))
+        return {"ok": True, "items": items, "total_bytes": sum(x["bytes"] for x in items), "sizes": sizes is not None,
+                "unit": unit, "days": u.get("days"), "source": u.get("source", "mac")}
 
     def history(self) -> dict[str, int]:
         return {"undo": len(self._undo), "redo": len(self._redo)}
@@ -695,7 +900,13 @@ class Session:
         if structure(now, now_lib) != structure(lay.source, lay.source_library):
             raise LayoutError("the phone's layout changed since it was read (app installed or moved?). "
                               "Read again and redo the edits.")
-        return await self._write_verified(lay.to_state(), lay.to_library(), "before-apply", self._pins_to_write(lay))
+        from . import usage
+        opens = self.usage["opens"] if self.usage and self.usage.get("ok") else None
+        was = (usage.swipes(lay.original(), opens), usage.swipes(lay, opens), len(lay.pages)) if opens else None
+        res = await self._write_verified(lay.to_state(), lay.to_library(), "before-apply", self._pins_to_write(lay))
+        if was and res.get("ok"):
+            self._record_apply(*was)
+        return res
 
     def backups(self) -> list[str]:
         return sorted(p.name for p in self._dev_dir("backups").glob("*.plist"))

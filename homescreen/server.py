@@ -28,7 +28,8 @@ medium=4x2, large=4x4. place_at puts an item in an exact spot, leaving gaps; any
 that. iOS doesn't report gaps made on the device over USB, so those close on apply. Leave page 1
 and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usage keeps the
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
-adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts.
+adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout.
+usage_trends, optimize_check and cleanup_suggestions only report.
 set_app_type corrects an app's type for good. Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
 call icon_colors first; get_icons only for the few you can't judge."""
 
@@ -164,6 +165,85 @@ def set_app_type(app_id: str, type: str) -> dict[str, Any]:
         return {"ok": False, "error": f"unknown id {app_id!r}"}
     s.remember_types({app_id: type.strip()})
     return {"ok": True, "app": app_id, "type": type.strip() or None}
+
+
+@mcp.tool()
+async def wifi_connection(turn: str = "") -> dict[str, Any]:
+    """Whether this device can be reached over Wi-Fi instead of the cable, and how it is connected
+    now. turn='on' or 'off' changes it, which is a setting on the device, so only do that when the
+    user asks. It has to be turned on while the cable is plugged in; after that reading and
+    applying work without the cable while the device is awake and on the same network."""
+    src = session().source
+    if not hasattr(src, "wifi"):
+        return {"ok": False, "error": "this source has no Wi-Fi switch"}
+    try:
+        return {"ok": True, **(await (src.set_wifi(turn == "on") if turn in ("on", "off") else src.wifi()))}
+    except Exception as e:
+        return {"ok": False, "error": f"couldn't reach the device: {e}"}
+
+
+@mcp.tool()
+async def check_for_update() -> dict[str, Any]:
+    """Ask GitHub whether a newer release of Homescreen exists. Sends nothing about the user or
+    the device. Returns the current and latest versions and the download page."""
+    import asyncio
+    from . import updates
+    return await asyncio.to_thread(updates.check)
+
+
+@mcp.tool()
+def usage_trends() -> dict[str, Any]:
+    """How app usage and the swipe estimate have moved between the times usage was read for this
+    device: apps rising and falling, apps new or gone quiet, the swipe count at each reading and
+    the before/after of each apply. Needs usage read on two different days."""
+    return session().trends()
+
+
+@mcp.tool()
+async def optimize_check() -> dict[str, Any]:
+    """Would optimize_by_usage be worth running now? Returns the swipes it would save on the
+    current draft and the percentage, without changing anything."""
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    p = session().potential()
+    return {"ok": True, **(p or {}), "worth_it": bool(p and p["pct"] >= 10 and p["saved"] >= 25)}
+
+
+@mcp.tool()
+async def cleanup_suggestions() -> dict[str, Any]:
+    """Apps with no recorded use in the usage window, largest first, with the storage each takes
+    (app and its data, in bytes) when the device reports it. A list for the user to review:
+    this removes nothing, and no tool here can delete an app. Usage from device reports is weak
+    evidence, so present these as candidates, not as apps that are certainly unused."""
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    try:
+        return await session().cleanup()
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
+def export_layout(name: str, path: str = "") -> dict[str, Any]:
+    """Write a saved layout to a .homescreenlayout file (in Downloads unless a path is given), to
+    move to another Mac or share."""
+    try:
+        return {"ok": True, **session().export_layout(name, path or None)}
+    except (LayoutError, OSError) as e:
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
+def import_layout(path: str) -> dict[str, Any]:
+    """Add a .homescreenlayout file to this device's saved layouts. Use load_layout to arrange
+    the draft like it."""
+    from pathlib import Path
+    try:
+        return {"ok": True, **session().import_layout(Path(path).expanduser().read_bytes())}
+    except (LayoutError, OSError) as e:
+        return {"ok": False, "error": str(e)}
 
 
 @mcp.tool()

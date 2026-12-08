@@ -237,6 +237,32 @@ class PhoneSource:
         async with InstallationProxyService(lockdown=await self._ld()) as ip:
             return await ip.get_apps(application_type="Any", calculate_sizes=False, show_placeholders=True)
 
+    # Wi-Fi: once a device has been trusted over a cable it can also answer over the local
+    # network (the same switch as Finder's "Show this iPhone when on Wi-Fi"). Everything
+    # here then works without the cable while the device is awake and on the same network.
+
+    WIFI_DOMAIN = "com.apple.mobile.wireless_lockdown"
+
+    async def wifi(self) -> dict[str, Any]:
+        ld = await self._ld()
+        try:
+            via = ld.service.mux_device.connection_type
+        except Exception:
+            via = None
+        return {"supported": True, "enabled": bool(await ld.get_value(domain=self.WIFI_DOMAIN, key="EnableWifiConnections")),
+                "connection": "Wi-Fi" if via == "Network" else "USB"}
+
+    async def set_wifi(self, on: bool) -> dict[str, Any]:
+        ld = await self._ld()
+        await ld.set_value(bool(on), domain=self.WIFI_DOMAIN, key="EnableWifiConnections")
+        return await self.wifi()
+
+    async def app_sizes(self) -> dict[str, dict[str, Any]]:
+        """User-installed apps with the storage each takes (slow: the device adds them up)."""
+        from pymobiledevice3.services.installation_proxy import InstallationProxyService
+        async with InstallationProxyService(lockdown=await self._ld()) as ip:
+            return await ip.get_apps(application_type="User", calculate_sizes=True)
+
     async def memory_reports(self, out: Path) -> list[Path]:
         """Copy the device's JetsamEvent reports (written when memory runs low; each lists the
         apps held in memory) into out. Read-only: nothing is erased on the device."""

@@ -710,7 +710,7 @@ def test_app_endpoints_for_layouts_settings_and_protection(dict_phone, tmp_path,
     h = {"X-Token": ui.TOKEN}
     op = lambda op_, **args: c.post("/api/op", json={"op": op_, "args": args}, headers=h)
     v = c.post("/api/read", json={}, headers=h).json()
-    assert v["settings"] == {"auto_update_check": False, "tour_done": False} and v["version"]   # update checks are off by default
+    assert v["settings"] == {"auto_update_check": False, "tour_done": False, "nudge": True} and v["version"]   # update checks are off by default
     assert op("set_setting", key="tour_goals", value=["tidy", "nonsense", "swipes"]).json()["settings"]["tour_goals"] == ["swipes", "tidy"]
     assert op("set_setting", key="tour_done", value=1).json()["settings"]["tour_done"] is True
     assert op("save_layout", name="Mine").json()["saved_layouts"] == 1
@@ -726,3 +726,170 @@ def test_app_endpoints_for_layouts_settings_and_protection(dict_phone, tmp_path,
     assert op("set_setting", key="evil", value=True).status_code == 400
     assert op("remember_types", apps={"com.example.app001": "Games"}).status_code == 200
     assert c.post("/api/open-release", json={}).status_code == 403
+
+
+# ---- 1.4: Wi-Fi, usage history, the optimise nudge, layout files, clean-up -----------------
+
+def _usage_session(tmp_path, opens_by_day):
+    """A session on a three-page layout whose usage is set by hand, one reading per day."""
+    import datetime as dt
+    tmp_path.mkdir(exist_ok=True)
+    path = tmp_path / "p.plist"
+    ids = [f"com.t.u{i}" for i in range(12)]
+    if not path.exists():
+        path.write_bytes(plistlib.dumps({"buttonBar": [], "iconLists": [ids[:4], ids[4:8], ids[8:]], "ignored": []}))
+    s = Session(FileSource(path), tmp_path / "data")
+    run(s.read())
+    for day, opens in opens_by_day:
+        s._now = lambda day=day: dt.datetime.fromisoformat(day + "T09:00")
+        s.usage = {"ok": True, "source": "mac", "days": 30, "opens": opens}
+        s._record_usage()
+    return s, ids
+
+
+def test_usage_history_and_trends(tmp_path):
+    a, b, c = "com.t.u0", "com.t.u9", "com.t.u10"
+    s, _ = _usage_session(tmp_path, [("2026-11-01", {a: 50, b: 5})])
+    t = s.trends()
+    assert not t["ok"] and t["readings"] == 1 and "two different days" in t["error"]
+    s, _ = _usage_session(tmp_path, [("2026-11-01", {a: 40, b: 5}),            # same day: replaces
+                                     ("2026-11-05", {a: 30, b: 20}),
+                                     ("2026-11-20", {a: 10, b: 60, c: 8})])
+    t = s.trends()
+    assert t["ok"] and t["readings"] == 3 and t["since"] == "2026-11-05" and t["unit"] == "opens"
+    assert [(m["name"], m["change"]) for m in t["rising"]] == [("com.t.u9", 40), ("com.t.u10", 8)]
+    assert [(m["name"], m["change"]) for m in t["falling"]] == [("com.t.u0", -20)] and t["new"] == ["com.t.u10"]
+    # b and c sit on page 3 (2 swipes each): 30*0 + 20*2 = 40, then 60*2 + 8*2 = 136
+    assert [x["swipes"] for x in t["series"]] == [10, 40, 136] and (t["swipes_then"], t["swipes_now"]) == (40, 136)
+    assert s.usage_source() == "mac"
+
+
+def test_nudge_and_apply_history(tmp_path):
+    hot = {"com.t.u9": 60, "com.t.u10": 30, "com.t.u0": 1}
+    s, _ = _usage_session(tmp_path, [("2026-11-20", hot)])
+    p = s.potential()
+    assert p["swipes"] == 180 and p["saved"] == 180 and p["pct"] == 100       # both fit on page 1
+    n = s.nudge()
+    assert n and n["saved"] == 180 and n["last_apply"] is None
+    assert s.require().diff()["items_moved"] == 0                             # the check changed nothing
+    s.snooze_nudge(7)
+    assert s.nudge() is None
+    import datetime as dt
+    s._now = lambda: dt.datetime(2026, 12, 1)
+    assert s.nudge()
+    s.set_setting("nudge", False)
+    assert s.nudge() is None
+    s.set_setting("nudge", True)
+    from homescreen import usage
+    s.edit(lambda lay: usage.optimize(lay, hot))
+    assert s.nudge() is None                                                   # a draft in progress: no nagging
+    assert run(s.apply(s.require().token()))["ok"]
+    assert s._history("applies")[-1] | {"t": 0} == {"date": "2026-12-01", "t": 0, "swipes_before": 180,
+                                                    "swipes_after": 0, "pages": 3}
+    assert s.nudge() is None and s.trends()["applies"]                         # nothing left to save
+    # a layout that is already about as good as it gets is not worth a nudge
+    s2, _ = _usage_session(tmp_path / "b", [("2026-11-20", {"com.t.u0": 90, "com.t.u9": 1})])
+    assert s2.potential()["saved"] == 2 and s2.nudge() is None
+
+
+def test_layout_files_export_and_import(tmp_path):
+    src = tmp_path / "a.plist"
+    apps = [f"com.s.a{i}" for i in range(6)]
+    src.write_bytes(plistlib.dumps({"buttonBar": [apps[0]], "iconLists": [apps[1:4], apps[4:]], "ignored": []}))
+    s = Session(FileSource(src), tmp_path / "mac1")
+    run(s.read())
+    s.edit(lambda l: l.create_folder("Box", [apps[1], apps[2]], "page:1", 0))
+    s.save_layout("Work")
+    out = s.export_layout("Work", tmp_path / "out")
+    assert out["path"].endswith("Work.homescreenlayout")
+    assert s.export_layout("Work", tmp_path / "out")["path"].endswith("Work 2.homescreenlayout")   # never overwrites
+    with pytest.raises(LayoutError):
+        s.export_layout("Nope")
+    data = open(out["path"], "rb").read()
+
+    other = Session(FileSource(src), tmp_path / "mac2")                        # another Mac, same apps
+    run(other.read())
+    got = other.import_layout(data)
+    assert got["name"] == "Work" and got["pages"] == 2 and got["apps"] == 6 and not got["other_grid"]
+    assert other.import_layout(data)["name"] == "Work 2"                       # a second import keeps both
+    assert other.load_layout("Work")["problems"] == []
+    assert [n.name for n in other.require().pages[0] if n.kind == "folder"] == ["Box"]
+    for bad in (b"", b"hello", plistlib.dumps({"state": []}), plistlib.dumps({"kind": "homescreen-layout", "state": "x"}),
+                plistlib.dumps({"kind": "homescreen-layout", "version": 9, "state": [[]]}), b"x" * (9 * 1024 * 1024)):
+        with pytest.raises(LayoutError):
+            other.import_layout(bad)
+    assert len(other.saved_layouts()) == 2
+
+
+def test_cleanup_lists_unused_apps_by_size_and_changes_nothing(tmp_path):
+    s, ids = _usage_session(tmp_path, [("2026-11-20", {"com.t.u0": 9, "com.t.u1": 2})])
+    with pytest.raises(LayoutError):
+        s.usage, keep = None, s.usage
+        try:
+            run(s.cleanup())
+        finally:
+            s.usage = keep
+    r = run(s.cleanup())                                                       # a file source reports no sizes
+    assert not r["sizes"] and len(r["items"]) == 10 and r["total_bytes"] == 0
+
+    async def sizes():
+        return {i: {"StaticDiskUsage": 1000 * n, "DynamicDiskUsage": 500} for n, i in enumerate(ids[:6])}
+    s.source.app_sizes = sizes
+    s.protect(["com.t.u5"])
+    token = s.require().token()
+    r = run(s.cleanup())
+    # u0 and u1 are used, u5 is protected, u6 and later aren't user-installed apps
+    assert [(x["name"], x["bytes"]) for x in r["items"]] == [("com.t.u4", 4500), ("com.t.u3", 3500), ("com.t.u2", 2500)]
+    assert r["sizes"] and r["total_bytes"] == 10500 and r["items"][0]["where"].startswith("page 2")
+    assert s.require().token() == token and s.require().diff()["items_moved"] == 0
+
+
+def test_wifi_switch_uses_the_wireless_lockdown_setting():
+    from homescreen.device import PhoneSource
+
+    class Lockdown:
+        def __init__(self):
+            self.values, self.service = {}, type("S", (), {"mux_device": type("M", (), {"connection_type": "USB"})()})()
+        async def get_value(self, domain=None, key=None):
+            return self.values.get((domain, key))
+        async def set_value(self, value, domain=None, key=None):
+            self.values[(domain, key)] = value
+
+    src = PhoneSource("x")
+    src._lockdown = ld = Lockdown()
+    assert run(src.wifi()) == {"supported": True, "enabled": False, "connection": "USB"}
+    assert run(src.set_wifi(True))["enabled"] is True
+    assert ld.values == {("com.apple.mobile.wireless_lockdown", "EnableWifiConnections"): True}
+    ld.service.mux_device.connection_type = "Network"
+    assert run(src.wifi())["connection"] == "Wi-Fi"
+    assert run(src.set_wifi(False))["enabled"] is False
+
+
+def test_app_endpoints_for_trends_cleanup_wifi_and_layout_files(dict_phone, tmp_path, monkeypatch):
+    import base64
+    from starlette.testclient import TestClient
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(dict_phone[0]))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    import homescreen.config as config
+    import homescreen.ui as ui
+    importlib.reload(config)
+    importlib.reload(ui)
+    monkeypatch.setattr(ui.sys, "platform", "linux")                           # don't open Finder in tests
+    c = TestClient(ui.app, base_url="http://127.0.0.1")
+    h = {"X-Token": ui.TOKEN}
+    op = lambda op_, **args: c.post("/api/op", json={"op": op_, "args": args}, headers=h)
+    v = c.post("/api/read", json={}, headers=h).json()
+    assert v["nudge"] is None and v["usage_auto"] is None
+    assert c.get("/api/wifi").json() == {"supported": False}                   # a saved layout has no Wi-Fi
+    assert c.get("/api/trends").json()["ok"] is False
+    assert c.post("/api/cleanup", json={}).status_code == 403
+    op("save_layout", name="Mine")
+    path = op("export_layout", name="Mine").json()["exported"]["path"]
+    assert path == str(tmp_path / "home" / "Downloads" / "Mine.homescreenlayout")
+    data = base64.b64encode(open(path, "rb").read()).decode()
+    r = op("import_layout", data=data).json()
+    assert r["imported"]["name"] == "Mine 2" and r["saved_layouts"] == 2
+    assert op("import_layout", data="!!!").status_code == 400 and op("import_layout", data="aGVsbG8=").status_code == 400
+    assert op("snooze_nudge").status_code == 200
+    assert op("set_setting", key="nudge", value=False).json()["settings"]["nudge"] is False

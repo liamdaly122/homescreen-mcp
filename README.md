@@ -28,6 +28,11 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 - **Saved layouts.** Keep the draft under a name, such as Work or Weekend, and load it back later. Apps removed since are skipped and apps installed since go to the App Library. Loading shows before and after first.
 - **Usage on every icon.** Once usage has been read, each app and folder shows how much it is used (opens from Screen Time, or days seen from the device). The usage panel also counts folder taps: the extra tap each time you open a folder to reach an app.
 - **Update check.** *?* › *Check for updates* tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
+- **Connect over Wi-Fi.** Turn it on once in the device menu while the cable is plugged in. After that you can read and apply without the cable, as long as the device is awake and on the same network as the Mac. It is the same switch as Finder's *Show this iPhone when on Wi-Fi*.
+- **Trends.** Each time usage is read, a reading is kept on your Mac. Trends shows which apps you use more or less, and the swipes your layout cost at each reading, with each apply marked.
+- **A nudge to optimise again.** Once a device's usage has been read, it is read again when you open its layout. If Optimize would save at least 10% and 25 swipes on an untouched layout, a banner says so. *Not now* hides it for a week, and you can turn it off.
+- **Layout files.** Export a saved layout as a `.homescreenlayout` file (it lands in Downloads) and import one on another Mac. Apps that aren't installed there are skipped when it is loaded.
+- **Clean-up ideas.** A list of the apps you installed that have no recorded use, largest first, with the storage each takes. It is only a list: Homescreen never removes an app.
 - **A guided tour on first run.** It asks what you want to do (fewer swipes, tidy folders, arrange by hand, several layouts) and walks only those parts of the editor, with a few steps you try yourself. Open it again from *?* › *Take the tour*.
 - **Other one-click sorts:** by color, A–Z, and A–Z inside folders.
 - **Undo/redo** for every change, multi-select, search, and swap (⌥-drop).
@@ -37,8 +42,8 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
   3. The result is read back and verified.
   4. A failed write is never blindly retried.
   5. Any backup can be restored in one click.
-- **AI assistant (MCP):** 41 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
-- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | layouts | doctor | version | probe | ui`.
+- **AI assistant (MCP):** 48 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | layouts | wifi | trends | cleanup | doctor | version | probe | ui`.
 
 <img alt="Total Efficiency: every page before and after, side by side" src="docs/preview.png">
 
@@ -116,6 +121,10 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Saved layouts | Not in upstream | **Save, load and delete named layouts** in the editor, over MCP and with `homescreen layouts` |
 | Usage in the editor | A side panel | Also a **number on each icon** |
 | Updates | Not in upstream | An **update check** against this fork's GitHub releases, off unless you ask |
+| Connection | Cable (Wi-Fi only if already set up in Finder) | A **Wi-Fi switch** in the editor, CLI and MCP |
+| Usage over time | Not in upstream | **Readings kept**, trends, and a **nudge** when re-optimising is worth it |
+| Sharing layouts | Not in upstream | **Export and import** layout files |
+| Storage | Not in upstream | **Clean-up ideas**: unused apps by size, list only |
 | First run | Help list only | A **guided tour** shaped by what you say you want to do |
 | iPad and other grids | Grid read from the device | Gaps are now written on the device's own grid (they were always written as 4×6), exact placement through MCP uses the device's rows and columns, and both optimizers keep iPad widget pages in the shape iPadOS gave them |
 | iOS versions | Tested versions listed | A stated floor of **iOS 18**, a per-version support level shown before applying, no gap data sent to versions without gaps, and `homescreen doctor` |
@@ -188,12 +197,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.3.1
+git tag v1.4.0
 ```
 ```bash
-git push origin v1.3.1
+git push origin v1.4.0
 ```
-The workflow runs the tests, builds `Homescreen-1.3.1.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.3.1` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.4.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.4.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

@@ -184,6 +184,7 @@ function render() {
   renderLibrary();
   renderBank();
   renderUsage();
+  renderNudge();
   renderDrawer();
   renderSelection();
   renderFooter();
@@ -391,6 +392,15 @@ function renderUsage() {
   tc.onchange = () => { badges = tc.checked; try { localStorage.setItem("hs.badges", badges ? "1" : "0"); } catch (_) {} render(); };
   tog.append(tc, document.createTextNode(u.unit === "days" ? " Show days used on each icon" : " Show opens on each icon"));
   box.appendChild(tog);
+  const more = el("div", "usage-actions more");
+  const tr = el("button", null, "Trends");
+  tr.title = "Apps rising and falling, and how your swipes have changed";
+  tr.onclick = () => showTrends().catch((e) => toast(e.message, "error"));
+  const cl = el("button", null, "Clean-up ideas");
+  cl.title = "Apps with no recorded use and the storage they take. Nothing is removed.";
+  cl.onclick = () => showCleanup().catch((e) => toast(e.message, "error"));
+  more.append(tr, cl);
+  box.appendChild(more);
   const ul = el("ul", "top");
   for (const a of u.top) {
     const li = el("li");
@@ -403,6 +413,40 @@ function renderUsage() {
     const n = el("p", "note bg", `Counted less, since iOS also runs them in the background: ${u.background.slice(0, 8).join(", ")}${u.background.length > 8 ? "…" : ""}`);
     box.appendChild(n);
   }
+}
+
+// A suggestion to optimise again, shown only when it would save a meaningful number of swipes
+// on an untouched draft. "Not now" hides it for a week.
+function renderNudge() {
+  const box = $("#nudge"), n = V.nudge;
+  box.hidden = !n;
+  if (!n) return;
+  box.replaceChildren();
+  const when = n.last_apply ? ` since you applied on ${niceDate(n.last_apply)}` : "";
+  const text = el("div", "nudge-text");
+  text.append(el("b", null, `Your usage has shifted${when}.`),
+    document.createTextNode(` Optimize would save about ${n.saved.toLocaleString()} swipes over ${n.days} days (${n.pct}% fewer).`));
+  const show = el("button", "primary", "Show me");
+  show.onclick = () => organize("optimize_usage");
+  const later = el("button", null, "Not now");
+  later.title = "Hide this for a week";
+  later.onclick = () => op("snooze_nudge", { days: 7 });
+  const never = el("button", "link", "Stop suggesting");
+  never.onclick = () => op("set_setting", { key: "nudge", value: false }).then((ok) => ok && toast("Turned off. Turn it back on under ?", "ok"));
+  box.append(el("i", "nudge-dot"), text, show, later, never);
+}
+
+const niceDate = (iso) => new Date(iso + (iso.length === 10 ? "T12:00" : "")).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+// When this device's usage has been read before, read it again quietly after the layout
+// loads, so trends get a new reading and the suggestion above can appear without being asked.
+const autoRead = new Set();
+function autoUsage() {
+  if (!V || !V.loaded || (V.usage && V.usage.ok) || !V.usage_auto || !V.settings.nudge) return;
+  const key = V.device_id || "one";
+  if (autoRead.has(key)) return;
+  autoRead.add(key);
+  op("load_usage", { source: V.usage_auto }, true);
 }
 
 function renderDrawer() {
@@ -645,6 +689,35 @@ function renderDeviceMenu() {
     b.onclick = () => { m.hidden = true; if (d.udid !== DEV.current) selectDevice(d.udid); };
     m.appendChild(b);
   }
+  const cur = DEV.devices.find((d) => d.udid === DEV.current && d.connected);
+  if (cur) {
+    const w = el("label", "check wifi-row");
+    const c = el("input");
+    c.type = "checkbox";
+    c.disabled = true;
+    const note = el("small", null, "Checking…");
+    const span = el("span", "t");
+    span.append(el("b", null, "Connect over Wi-Fi"), note);
+    w.append(c, span);
+    w.onclick = (e) => e.stopPropagation();
+    m.appendChild(w);
+    const show = (s) => {
+      if (!s.supported) { w.remove(); return; }
+      c.disabled = false;
+      c.checked = s.enabled;
+      note.textContent = s.enabled
+        ? (s.connection === "Wi-Fi" ? "On, and connected over Wi-Fi now." : "On. You can unplug the cable.") + " Keep the device awake and on this Mac's network."
+        : "Read and apply without the cable. Turn it on while the cable is plugged in.";
+    };
+    api("/api/wifi").then(show).catch(() => { note.textContent = "Couldn't reach the device."; });
+    c.onchange = async () => {
+      c.disabled = true;
+      try {
+        show(await api("/api/wifi", { on: c.checked }));
+        toast(c.checked ? `Wi-Fi is on for ${cur.name || "this device"}. You can unplug the cable.` : "Wi-Fi connection turned off", "ok");
+      } catch (e) { c.checked = !c.checked; c.disabled = false; toast(e.message, "error"); }
+    };
+  }
   const r = el("button", "menu-foot", "Refresh list");
   r.onclick = (e) => { e.stopPropagation(); loadDevices(); };
   m.appendChild(r);
@@ -675,6 +748,7 @@ async function readDevice() {
     setView(v);
     sel.clear();
     toast("Read your Home Screen", "ok");
+    autoUsage();
   } catch (e) {
     toast(e.message, "error");
   }
@@ -1286,6 +1360,32 @@ async function showLayouts() {
   body.appendChild(row);
   const list = el("div", "lay-list");
   body.appendChild(list);
+  const imp = el("div", "lay-import");
+  const file = el("input");
+  file.type = "file";
+  file.accept = ".homescreenlayout";
+  file.hidden = true;
+  const choose = el("button", null, "Import a layout file…");
+  choose.onclick = () => file.click();
+  imp.append(choose, el("span", "note", "or drop a .homescreenlayout file here"), file);
+  body.appendChild(imp);
+  const take = async (f) => {
+    if (!f) return;
+    try {
+      if (f.size > 8 * 1024 * 1024) throw new Error("that file is too large to be a layout");
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let bin = "";
+      for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
+      const v = await api("/api/op", { op: "import_layout", args: { data: btoa(bin) } });
+      setView(v);
+      done({ again: true });
+      toast(`Imported “${v.imported.name}”` + (v.imported.other_grid ? ". It was made for a different screen size, so check it after loading." : ""), "ok");
+    } catch (e) { toast(e.message, "error"); }
+  };
+  file.onchange = () => take(file.files[0]);
+  body.ondragover = (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); imp.classList.add("over"); } };
+  body.ondragleave = () => imp.classList.remove("over");
+  body.ondrop = (e) => { e.preventDefault(); imp.classList.remove("over"); take(e.dataTransfer.files[0]); };
   let pick = null;
   const done = (v) => { pick = v; $("#modal-actions button").click(); };
   save.onclick = async () => {
@@ -1306,10 +1406,19 @@ async function showLayouts() {
     load.onclick = () => done({ load: l.name });
     const del = el("button", "danger", "Delete");
     del.onclick = async () => { if (window.confirm(`Delete the saved layout “${l.name}”?`) && await op("delete_layout", { name: l.name })) r.remove(); };
-    r.append(info, load, del);
+    const exp = el("button", null, "Export");
+    exp.title = "Save this layout as a file in Downloads, to move to another Mac or share";
+    exp.onclick = async () => {
+      try {
+        const v = await api("/api/op", { op: "export_layout", args: { name: l.name } });
+        toast(`Saved to ${v.exported.path.replace(/^\/(Users|home)\/[^/]+/, "~")}`, "ok");
+      } catch (e) { toast(e.message, "error"); }
+    };
+    r.append(info, load, exp, del);
     list.appendChild(r);
   }
   await modal({ title: "Saved layouts", body, noEnter: true, actions: [{ label: "Close", value: () => null }] });
+  if (pick && pick.again) return showLayouts();
   if (!pick || !pick.load) return;
   let report = null;
   const kept = await organizeStep(`Layout “${pick.load}”`, "Loading the layout…", async () => {
@@ -1324,6 +1433,138 @@ async function showLayouts() {
     const gone = report.no_longer_installed.length, fresh = report.new_since_saved.length;
     if (gone || fresh) toast([gone && `${gone} app${gone === 1 ? "" : "s"} in it no longer installed`,
       fresh && `${fresh} installed since went to the App Library`].filter(Boolean).join("; "), "ok");
+  }
+}
+
+// ---- trends and clean-up -------------------------------------------------------------------
+
+// Swipes at each usage reading, as a line: one series, so no legend. Hover for the values.
+function trendChart(series, applies) {
+  const W = 640, H = 200, L = 46, R = 14, T = 14, B = 26;
+  const wrap = el("div", "chart");
+  const ns = "http://www.w3.org/2000/svg";
+  const mk = (tag, attrs) => { const n = document.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+  const svg = mk("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Estimated swipes at each usage reading" });
+  const day = (d) => Date.parse(d + "T12:00") / 864e5;
+  const t0 = day(series[0].date), t1 = Math.max(day(series[series.length - 1].date), t0 + 1);
+  const top = Math.max(...series.map((s) => s.swipes), 1);
+  const step = Math.pow(10, Math.floor(Math.log10(top))), nice = Math.ceil(top / step) * step;
+  const x = (d) => L + ((day(d) - t0) / (t1 - t0)) * (W - L - R), y = (v) => T + (1 - v / nice) * (H - T - B);
+  for (const f of [0, 0.5, 1]) {
+    svg.appendChild(mk("line", { x1: L, x2: W - R, y1: y(nice * f), y2: y(nice * f), class: "c-grid" }));
+    const t = mk("text", { x: L - 8, y: y(nice * f) + 4, class: "c-axis", "text-anchor": "end" });
+    t.textContent = (nice * f).toLocaleString();
+    svg.appendChild(t);
+  }
+  for (const [d, anchor] of [[series[0].date, "start"], [series[series.length - 1].date, "end"]]) {
+    const t = mk("text", { x: x(d), y: H - 6, class: "c-axis", "text-anchor": anchor });
+    t.textContent = niceDate(d);
+    svg.appendChild(t);
+  }
+  for (const a of applies.filter((q) => day(q.date) >= t0 && day(q.date) <= t1)) {
+    svg.appendChild(mk("line", { x1: x(a.date), x2: x(a.date), y1: T, y2: H - B, class: "c-apply" }));
+    const t = mk("text", { x: x(a.date) + 4, y: T + 9, class: "c-axis" });
+    t.textContent = "applied";
+    svg.appendChild(t);
+  }
+  svg.appendChild(mk("polyline", { points: series.map((s) => `${x(s.date)},${y(s.swipes)}`).join(" "), class: "c-line" }));
+  const dots = series.map((s) => svg.appendChild(mk("circle", { cx: x(s.date), cy: y(s.swipes), r: 4, class: "c-dot" })));
+  const cross = svg.appendChild(mk("line", { y1: T, y2: H - B, class: "c-cross", visibility: "hidden" }));
+  const tip = el("div", "chart-tip");
+  tip.hidden = true;
+  const hit = svg.appendChild(mk("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" }));
+  hit.addEventListener("pointermove", (e) => {
+    const box = svg.getBoundingClientRect(), px = ((e.clientX - box.left) / box.width) * W;
+    let k = 0;
+    series.forEach((s, j) => { if (Math.abs(x(s.date) - px) < Math.abs(x(series[k].date) - px)) k = j; });
+    const s = series[k];
+    cross.setAttribute("x1", x(s.date)); cross.setAttribute("x2", x(s.date)); cross.setAttribute("visibility", "visible");
+    dots.forEach((d, j) => d.classList.toggle("on", j === k));
+    tip.replaceChildren(el("b", null, `${s.swipes.toLocaleString()} swipes`), el("span", null, `${niceDate(s.date)} · ${s.pages} pages`));
+    tip.hidden = false;
+    tip.style.left = `${(x(s.date) / W) * 100}%`;
+    tip.style.top = `${(y(s.swipes) / H) * 100}%`;
+    tip.classList.toggle("flip", x(s.date) > W * 0.7);
+  });
+  hit.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dots.forEach((d) => d.classList.remove("on")); });
+  wrap.append(svg, tip);
+  return wrap;
+}
+
+async function showTrends() {
+  const t = await api("/api/trends");
+  const body = el("div", "trends");
+  if (!t.ok) {
+    body.appendChild(el("p", null, t.error));
+    body.appendChild(el("p", "note", `Homescreen keeps a reading on this Mac each time app usage is read for this ${D()} (${t.readings} so far). Once a device's usage has been read, it is read again each time you open its layout.`));
+    return modal({ title: "Trends", body, actions: [{ label: "Close", primary: true, value: () => null }] });
+  }
+  const unit = t.unit === "days" ? "days" : "opens";
+  body.appendChild(statRow([[`${t.swipes_then.toLocaleString()}→${t.swipes_now.toLocaleString()}`, `est. swipes on the ${D()}`],
+    [t.readings, "readings kept"], [t.applies.length, t.applies.length === 1 ? "apply recorded" : "applies recorded"]]));
+  body.appendChild(el("h3", null, "Swipes your layout costs, at each reading"));
+  body.appendChild(trendChart(t.series, t.applies));
+  const table = el("details", "chart-table");
+  table.appendChild(el("summary", null, "Show as a table"));
+  const tb = el("table");
+  tb.appendChild(el("tr")).append(el("th", null, "Date"), el("th", null, "Est. swipes"), el("th", null, "Folder taps"), el("th", null, "Pages"));
+  for (const s of t.series) tb.appendChild(el("tr")).append(el("td", null, niceDate(s.date)), el("td", null, s.swipes.toLocaleString()), el("td", null, (s.taps || 0).toLocaleString()), el("td", null, s.pages));
+  for (const a of t.applies) tb.appendChild(el("tr")).append(el("td", null, niceDate(a.date)), el("td", null, `applied: ${a.swipes_before.toLocaleString()} → ${a.swipes_after.toLocaleString()}`), el("td"), el("td", null, a.pages));
+  table.appendChild(tb);
+  body.appendChild(table);
+  body.appendChild(el("h3", null, `Since ${niceDate(t.since)}`));
+  const cols = el("div", "trend-cols");
+  for (const [title, rows, sign] of [["Used more", t.rising, "▲"], ["Used less", t.falling, "▼"]]) {
+    const col = el("div");
+    col.appendChild(el("h4", null, title));
+    if (!rows.length) col.appendChild(el("p", "note", "Nothing to show."));
+    const ul = el("ul", "top");
+    for (const m of rows) {
+      const li = el("li");
+      li.append(iconImg({ icon: m.id, name: m.name }), el("span", "n", m.name),
+        el("span", "w", `${sign} ${Math.abs(m.change).toLocaleString()} ${unit} (${m.then.toLocaleString()} → ${m.now.toLocaleString()})`));
+      ul.appendChild(li);
+    }
+    col.appendChild(ul);
+    cols.appendChild(col);
+  }
+  body.appendChild(cols);
+  if (t.new.length) body.appendChild(el("p", "note", `Newly in use: ${t.new.join(", ")}.`));
+  if (t.quiet.length) body.appendChild(el("p", "note", `Gone quiet: ${t.quiet.join(", ")}.`));
+  body.appendChild(el("p", "note", t.unit === "days" ? "Counts are the days each app was seen in the device's memory reports." : `Counts are opens over the ${D()}'s last 30 days of Screen Time at each reading.`));
+  return modal({ title: "Trends", body, wide: true, actions: [{ label: "Close", primary: true, value: () => null }] });
+}
+
+const fmtBytes = (b) => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b > 0 ? `${Math.max(1, Math.round(b / 1e3))} KB` : "";
+
+// Apps with no recorded use, largest first. Only a list: nothing is removed from here.
+async function showCleanup() {
+  const r = await withBusy("Adding up what each app takes…", () => api("/api/cleanup", {}));
+  if (r.view) setView(r.view);
+  const body = el("div");
+  if (!r.items.length) {
+    body.appendChild(el("p", null, `Every app you installed has some recorded use in the last ${r.days} days.`));
+    return modal({ title: "Clean-up ideas", body, actions: [{ label: "Close", primary: true, value: () => null }] });
+  }
+  body.appendChild(statRow([[r.items.length, "apps not used"], ...(r.sizes ? [[fmtBytes(r.total_bytes), "they take in all"]] : []), [r.days, "days looked at"]]));
+  body.appendChild(el("p", null, `These apps have no recorded use in the last ${r.days} days. This is only a list. Homescreen never removes an app. To remove one, touch and hold it on your ${D()} and choose Remove App, or use Offload in Settings to keep its data.`));
+  if (r.source === "device") body.appendChild(el("p", "note", "Usage here comes from the device's memory reports, which can miss apps you open briefly. Treat these as candidates and check before removing anything."));
+  if (!r.sizes) body.appendChild(el("p", "note", "Storage sizes aren't available from this source."));
+  const list = el("div", "pick-list clean");
+  for (const it of r.items) {
+    const row = el("div", "pick-row");
+    row.append(iconImg({ icon: it.id, name: it.name }), el("span", "n", it.name), el("span", "w", it.where), el("b", "sz", fmtBytes(it.bytes)));
+    row.title = r.sizes ? `App ${fmtBytes(it.app_bytes) || "0"}, its data ${fmtBytes(it.data_bytes) || "0"}` : it.id;
+    list.appendChild(row);
+  }
+  body.appendChild(list);
+  const copy = await modal({ title: "Clean-up ideas", body, noEnter: true, actions: [
+    { label: "Copy the list", value: () => true },
+    { label: "Close", primary: true, value: () => false },
+  ] });
+  if (copy) {
+    const text = r.items.map((it) => [it.name, fmtBytes(it.bytes)].filter(Boolean).join("\t")).join("\n");
+    try { await navigator.clipboard.writeText(text); toast("Copied", "ok"); } catch (_) { toast("Couldn't copy from here", "error"); }
   }
 }
 
@@ -1375,7 +1616,10 @@ $("#help").onclick = () => {
     ["Organize › Optimize", "most-used apps onto the earliest pages; your pages keep their shape"],
     ["Organize › Total Efficiency", "rebuilds the pages: merges, removes and adds pages around your usage"],
     ["Organize › Group into folders by type", "builds folders like Social, Games and Finance for you, and remembers your corrections"],
-    ["Layouts", "save the draft under a name and load it back later"],
+    ["Layouts", "save the draft under a name and load it back later; export one as a file or import one"],
+    ["Device menu › Connect over Wi-Fi", "read and apply without the cable, after connecting by cable once"],
+    ["App usage › Trends", "apps you use more or less, and your swipes at each reading"],
+    ["App usage › Clean-up ideas", "apps with no recorded use and the storage they take; nothing is removed"],
     ["Numbers on icons", "how much each app is used, once App usage has been read"],
     ["Every Organize action", "shows your pages before and after first; Cancel leaves the draft as it was"],
     ["Preview", "every page before and after, side by side; filter to what changes or step through one page at a time"],
@@ -1404,7 +1648,13 @@ $("#help").onclick = () => {
   auto.title = "Off unless you tick it. A check only asks GitHub for the newest version number; nothing about you or your device is sent.";
   const tour = el("button", null, "Take the tour");
   tour.onclick = () => { $("#modal-actions button").click(); window.Tour.welcome(); };
-  about.append(tour, el("span", null, `Version ${(V && V.version) || "?"}`), check, auto);
+  const ng = el("label", "check");
+  const nc = el("input");
+  nc.type = "checkbox";
+  nc.checked = !(V && V.settings && V.settings.nudge === false);
+  nc.onchange = () => op("set_setting", { key: "nudge", value: nc.checked }, true);
+  ng.append(nc, document.createTextNode(" Suggest optimising when my usage shifts"));
+  about.append(tour, ng, el("span", null, `Version ${(V && V.version) || "?"}`), check, auto);
   body.appendChild(about);
   modal({ title: "How Homescreen works", body, actions: [{ label: "Got it", primary: true, value: () => null }] });
 };
@@ -1480,5 +1730,6 @@ window.addEventListener("beforeunload", (e) => {
 api("/api/state").then(setView).catch((e) => { toast(e.message, "error"); setView({ loaded: false }); }).then(loadDevices)
   .then(() => {
     if (V && V.settings && V.settings.auto_update_check) checkForUpdate(true);
+    autoUsage();
     if (V && V.settings && !V.settings.tour_done && window.Tour) window.Tour.welcome();   // first run
   });

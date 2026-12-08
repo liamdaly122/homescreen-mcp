@@ -7,6 +7,9 @@ Host header must be local, so other sites open in the browser can't drive it.
 from __future__ import annotations
 
 import asyncio
+import sys
+import subprocess
+import base64
 import secrets
 import threading
 import webbrowser
@@ -79,6 +82,7 @@ def _usage_view(lay: Layout) -> dict[str, Any] | None:
             # folder taps: one per open of an app kept in a folder
             "taps_original": usage.folder_taps(src, opens), "taps_now": usage.folder_taps(lay, opens),
             # per app, in a unit that means something: opens (Screen Time) or days seen (device)
+            "potential": session().potential(),
             "unit": unit, "counts": {b: c for b, c in counts.items() if c > 0 and b in lay.nodes},
             "rank": {b: i for i, (b, _) in enumerate(sorted(opens.items(), key=lambda kv: -kv[1]), 1) if b in lay.nodes}}
 
@@ -121,6 +125,8 @@ def view() -> dict[str, Any]:
         "settings": s.settings(),
         "protected": len(s.protected()),
         "saved_layouts": len(s.saved_layouts()),
+        "nudge": s.nudge(),
+        "usage_auto": s.usage_source(),
     }
 
 
@@ -248,6 +254,47 @@ async def post_plan(request: Request) -> Response:
         return _err(e, 502)
 
 
+async def get_trends(request: Request) -> Response:
+    if (bad := _guard(request)):
+        return bad
+    return JSONResponse(session().trends())
+
+
+async def post_cleanup(request: Request) -> Response:
+    """Apps with no recorded use and the storage they take. Reads only."""
+    if (bad := _guard(request)):
+        return bad
+    s = session()
+    try:
+        s.require()
+        await _ensure_usage(s)
+        async with _device_lock:
+            return JSONResponse({**await s.cleanup(), "view": view()})
+    except LayoutError as e:
+        return _err(e)
+    except Exception as e:
+        return _err(RuntimeError(f"couldn't read the apps: {e}"), 502)
+
+
+async def wifi(request: Request) -> Response:
+    """GET: is Wi-Fi connection on for this device, and how is it connected now. POST {on}:
+    switch it. Needs the device connected (by cable the first time)."""
+    if (bad := _guard(request)):
+        return bad
+    src = session().source
+    if not hasattr(src, "wifi"):
+        return JSONResponse({"supported": False})
+    try:
+        async with _device_lock:
+            if request.method == "POST":
+                _names.clear()
+                return JSONResponse(await src.set_wifi(bool((await _json(request)).get("on"))))
+            return JSONResponse(await src.wifi())
+    except Exception as e:
+        src._lockdown = None
+        return _err(RuntimeError(f"couldn't reach the device: {e}"), 502)
+
+
 async def get_layouts(request: Request) -> Response:
     if (bad := _guard(request)):
         return bad
@@ -327,6 +374,19 @@ async def post_op(request: Request) -> Response:
         elif name == "load_layout":
             report = s.load_layout(str(args.get("name", "")))
             return JSONResponse({**view(), "report": report})
+        elif name == "export_layout":
+            out = s.export_layout(str(args.get("name", "")))
+            if sys.platform == "darwin":       # show the file in Finder
+                subprocess.Popen(["open", "-R", out["path"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return JSONResponse({**view(), "exported": out})
+        elif name == "import_layout":
+            try:
+                data = base64.b64decode(str(args.get("data", "")), validate=True)
+            except Exception:
+                raise LayoutError("that isn't a Homescreen layout file") from None
+            return JSONResponse({**view(), "imported": s.import_layout(data)} | {"saved_layouts": len(s.saved_layouts())})
+        elif name == "snooze_nudge":
+            s.snooze_nudge(int(args.get("days", 7)))
         elif name == "delete_layout":
             s.delete_layout(str(args.get("name", "")))
         elif name == "remember_types":
@@ -337,7 +397,7 @@ async def post_op(request: Request) -> Response:
             s.protect(s.protected(), False)
         elif name == "set_setting":
             key, value = args.get("key"), args.get("value")
-            if key in ("auto_update_check", "tour_done"):
+            if key in ("auto_update_check", "tour_done", "nudge"):
                 s.set_setting(key, bool(value))
             elif key == "tour_goals":   # what the person said they want from the app, for the tour
                 s.set_setting(key, [g for g in ("swipes", "tidy", "hand", "layouts") if g in (value or [])])
@@ -479,6 +539,9 @@ app = Starlette(routes=[
     Route("/api/state", get_state),
     Route("/api/before", get_before),
     Route("/api/layouts", get_layouts),
+    Route("/api/trends", get_trends),
+    Route("/api/cleanup", post_cleanup, methods=["POST"]),
+    Route("/api/wifi", wifi, methods=["GET", "POST"]),
     Route("/api/update", get_update),
     Route("/api/open-release", post_open_release, methods=["POST"]),
     Route("/api/op", post_op, methods=["POST"]),
