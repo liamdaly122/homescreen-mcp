@@ -343,3 +343,154 @@ def test_the_assistant_can_pin_and_the_optimizers_obey(phone):
     server.pin_in_place([target.id])
     assert server.move(target.id, "page:1")["ok"] is not False
     assert any(n.id == target.id for n in s.require().pages[0])
+
+
+# ---- thumb reach ---------------------------------------------------------------------------
+
+def _cells(lay: Layout, page: list) -> dict[str, tuple[int, int]]:
+    return {i: c[:2] for i, c in lay.place(page)[0].items()}
+
+
+def test_thumb_reach_puts_the_most_used_apps_in_the_bottom_corner():
+    opens = {f"com.t.a{i}": 1000 - i for i in range(24)}                        # a0 is used most
+    for hand, corner, second in (("right", (5, 3), {(5, 2), (4, 3)}), ("left", (5, 0), {(5, 1), (4, 0)}),
+                                 ("either", None, None)):
+        lay = Layout([[], _apps("a", 24), _apps("b", 6)], library=[])
+        res = usage.optimize(lay, opens, reach=hand)
+        cells = _cells(lay, lay.pages[0])
+        if hand == "either":
+            assert {cells[f"com.t.a{i}"] for i in range(2)} == {(5, 1), (5, 2)}  # bottom row, the two middle spots
+            assert {cells[f"com.t.a{i}"] for i in range(2, 4)} == {(4, 1), (4, 2)}  # then the middle of the row above
+        else:
+            assert cells["com.t.a0"] == corner and cells["com.t.a1"] in second and cells["com.t.a2"] in second
+            assert cells["com.t.a23"] == ((0, 0) if hand == "right" else (0, 3))  # least used: the far top corner
+        assert lay.validate() == [] and lay.pins == {}                          # no gaps were needed
+        assert [len(p) for p in lay.pages] == [24, 6]
+        plain = Layout([[], _apps("a", 24), _apps("b", 6)], library=[])
+        assert usage.optimize(plain, opens)["swipes_after"] == res["swipes_after"]   # same pages, so same swipes
+        assert [sorted(n.id for n in p) for p in lay.pages] == [sorted(n.id for n in p) for p in plain.pages]
+
+
+def test_thumb_reach_on_a_half_empty_page_only_swaps_spots():
+    opens = {f"com.t.b{i}": 100 - i for i in range(6)}
+    lay = Layout([[], _apps("b", 6)], library=[])
+    taken = set(_cells(lay, lay.pages[0]).values())
+    usage.optimize(lay, opens, reach="right")
+    cells = _cells(lay, lay.pages[0])
+    assert set(cells.values()) == taken and lay.pins == {}                      # same six spots, no gap made
+    assert cells["com.t.b0"] == (1, 1) and cells["com.t.b1"] in {(1, 0), (0, 2), (0, 3)}   # lowest row in use, then nearest the right
+
+
+def test_thumb_reach_leaves_widgets_pins_and_page_one_alone():
+    page = [mkwidget("Weather", "medium"), *_apps("a", 16)]
+    opens = {f"com.t.a{i}": 500 - i for i in range(16)} | {f"com.t.c{i}": 5 for i in range(5)}
+    lay = Layout([[], _apps("c", 5), page], library=[])
+    lay.locked = {"com.t.a0"}                                                   # the most-used app is pinned at the top
+    first = [n.id for n in lay.pages[0]]
+    before = _cells(lay, lay.pages[1])
+    usage.total_efficiency(lay, opens, keep_first_page=True, reach="left")
+    after = _cells(lay, lay.pages[1])
+    wid = next(n.id for n in lay.pages[1] if n.kind == "widget")
+    assert after[wid] == before[wid] and after["com.t.a0"] == before["com.t.a0"]
+    assert after["com.t.a1"] == (5, 0)                                          # the next best takes the left corner
+    assert [n.id for n in lay.pages[0]] == first and lay.validate() == []
+    with pytest.raises(Exception, match="thumb reach"):
+        usage.optimize(lay, opens, reach="sideways")
+    assert usage.by_reach(lay, opens, "off") == 0
+
+
+def test_thumb_reach_holds_up_on_random_layouts():
+    ran = 0
+    for seed in range(300):
+        for name in ("optimize", "total_efficiency", "total_efficiency_everything"):
+            lay, opens, rnd = random_layout(seed)
+            base, _, rnd2 = random_layout(seed)
+            hand = rnd.choice(usage.REACH)
+            top = [n for p in lay.pages for n in p if n.kind in ("app", "folder")]
+            pinned = {n.id for n in rnd.sample(top, min(len(top), rnd.randint(0, 4)))}
+            lay.locked, base.locked = set(pinned), set(pinned)
+            was, leaves = spots(lay, pinned), leaf_ids(lay)
+            args = dict(unused="library", fill_dock=True, free_folders=True) if name.endswith("everything") else {}
+            fn = usage.optimize if name == "optimize" else usage.total_efficiency
+            try:
+                res = fn(lay, opens, reach=hand, **args)
+                ref = fn(base, opens, **args)
+            except Exception as e:
+                assert "not enough usage" in str(e), (seed, name, e)
+                continue
+            ran += 1
+            where = f"seed {seed}, {name}, {hand}"
+            assert lay.validate() == [] and leaf_ids(lay) == leaves, where
+            assert spots(lay, pinned) == was, where                             # pins still hold
+            # the same icons on the same pages, in the same set of spots, as without thumb reach
+            assert [sorted(n.id for n in p) for p in lay.pages] == [sorted(n.id for n in p) for p in base.pages], where
+            assert res["swipes_after"] == ref["swipes_after"], where
+            assert lay.pins == base.pins, where
+            rows, cols = lay.grid.rows, lay.grid.cols
+            aim = {"left": 0.0, "right": cols - 1.0, "either": (cols - 1) / 2}[hand]
+            for a, b in zip(lay.pages, base.pages):
+                if lay.place(a)[1] or base.place(b)[1]:                          # a page kept as laid out is left alone
+                    assert [n.id for n in a] == [n.id for n in b], where
+                    continue
+                ca, cb = _cells(lay, a), _cells(base, b)
+                assert set(ca.values()) == set(cb.values()), where
+                assert all(ca[n.id] == cb[n.id] for n in a if n.kind == "widget"), where
+                free = [n for n in a if n.kind != "widget" and n.id not in lay.pins and n.id not in pinned]
+                dist = lambda n: (rows - 1 - ca[n.id][0]) ** 2 + (ca[n.id][1] - aim) ** 2
+                ordered = sorted(free, key=dist)
+                scores = [usage._score(n, opens) for n in ordered]
+                dists = [dist(n) for n in ordered]
+                # nearer the thumb never means less used (ties in distance may go either way)
+                for i in range(len(ordered) - 1):
+                    if dists[i] < dists[i + 1]:
+                        assert min(scores[:i + 1]) >= max(scores[i + 1:], default=0), where
+    assert ran > 500
+
+
+def test_thumb_reach_setting_and_the_assistant_parameter(phone):
+    from starlette.testclient import TestClient
+    import homescreen.ui as ui
+    import homescreen.server as server
+    importlib.reload(ui)
+    importlib.reload(server)
+    c = TestClient(ui.app, base_url="http://127.0.0.1")
+    h = {"X-Token": ui.TOKEN}
+    op = lambda op_, **args: c.post("/api/op", json={"op": op_, "args": args}, headers=h)
+    v = c.post("/api/read", json={}, headers=h).json()
+    assert v["settings"]["reach"] == "off"
+    assert op("set_setting", key="reach", value="sideways").status_code == 400
+    assert op("set_setting", key="reach", value="right").json()["settings"]["reach"] == "right"
+    s = phone.session()
+    lay = s.require()
+    s.usage = {"ok": True, "source": "mac", "days": 30,
+               "opens": {n.bundle_id: 9 + 7 * i for i, n in enumerate(lay.nodes.values()) if n.bundle_id}}
+    opens = s.usage["opens"]
+
+    def corner_score(view_pages, right=True):
+        page = view_pages[-2]
+        cols = max(it["pos"][1] + it["pos"][2] for it in page)
+        rowmax = max(it["pos"][0] for it in page if it["kind"] != "widget")
+        want = cols - 1 if right else 0
+        it = next(x for x in page if x["kind"] != "widget" and x["pos"][0] == rowmax and x["pos"][1] == want)
+        return sum(opens.get(c["id"], 0) for pg in it.get("pages", [[it]]) for c in pg)
+
+    with_reach = op("optimize_usage").json()                                    # the menu's setting is used
+    op("undo")
+    without = op("optimize_usage", reach="off").json()
+    op("undo")
+    assert with_reach["diff"]["problems"] == [] and with_reach["pages"] != without["pages"]
+    assert corner_score(with_reach["pages"]) >= corner_score(without["pages"])
+    assert op("set_setting", key="reach", value="off").json()["settings"]["reach"] == "off"
+    assert op("optimize_usage").json()["pages"] == without["pages"]
+    op("undo")
+    # the assistant passes the hand itself
+    run = asyncio.run
+    plain = run(server.optimize_by_usage())
+    a = [[n.id for n in p] for p in s.require().pages]
+    server.undo()
+    left = run(server.optimize_by_usage(thumb="left"))
+    b = [[n.id for n in p] for p in s.require().pages]
+    assert plain["ok"] and left["ok"] and a != b and plain["swipes_after"] == left["swipes_after"]
+    assert [sorted(p) for p in a] == [sorted(p) for p in b]
+    assert run(server.optimize_by_usage(thumb="up"))["ok"] is False
+    assert run(server.total_efficiency(thumb="either"))["ok"] and s.require().validate() == []

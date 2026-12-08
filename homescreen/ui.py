@@ -366,15 +366,16 @@ async def post_op(request: Request) -> Response:
                 await asyncio.to_thread(s.load_usage, int(args.get("days", 30)))
         elif name in ("optimize_usage", "total_efficiency"):
             opens = await _ensure_usage(s)
+            reach = args.get("reach", s.settings().get("reach", "off"))    # thumb reach, as set in the menu
             if name == "optimize_usage":
-                s.edit(lambda lay: usage.optimize(lay, opens, args.get("keep_first_page", False)))
+                s.edit(lambda lay: usage.optimize(lay, opens, args.get("keep_first_page", False), reach))
             else:
                 counts, _ = usage.measure(s.usage)
                 keep_ids = list(args.get("keep") or []) + s.protected()
                 s.edit(lambda lay: usage.total_efficiency(
                     lay, opens, args.get("unused", "keep"), bool(args.get("fill_dock")),
                     args.get("keep_first_page", False), keep_ids, int(args.get("threshold", 0)), counts,
-                    bool(args.get("free_folders"))))
+                    bool(args.get("free_folders")), reach))
         elif name == "save_layout":
             s.save_layout(str(args.get("name", "")))
         elif name == "load_layout":
@@ -409,6 +410,10 @@ async def post_op(request: Request) -> Response:
             key, value = args.get("key"), args.get("value")
             if key in ("auto_update_check", "tour_done", "nudge"):
                 s.set_setting(key, bool(value))
+            elif key == "reach":         # which hand holds the phone, for thumb reach
+                if value not in ("off", "left", "right", "either"):
+                    raise LayoutError("thumb reach must be off, left, right or either")
+                s.set_setting(key, value)
             elif key == "tour_goals":   # what the person said they want from the app, for the tour
                 s.set_setting(key, [g for g in ("swipes", "tidy", "hand", "layouts") if g in (value or [])])
             else:

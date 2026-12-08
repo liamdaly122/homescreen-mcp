@@ -506,6 +506,7 @@ function renderSelection() {
   document.body.classList.toggle("placing", sel.size > 1);
   $("#sel-library").disabled = V.library === null;
   $("#sel-unpin").hidden = ![...sel].some((i) => (findItem(i) || {}).pinned);
+  if (document.activeElement !== $("#reach")) $("#reach").value = (V.settings && V.settings.reach) || "off";
   const can = lockable();
   $("#sel-lock").hidden = !can.length;
   $("#sel-lock").textContent = can.length && can.every((it) => it.locked) ? "Unpin" : "Pin in place";
@@ -1756,6 +1757,7 @@ function openHelp(start) {
     ["organize", "Organize", "One-click arrangements. Each shows your pages before and after, and Cancel changes nothing.", [
       ["Optimize", "Moves your most-used apps to the earliest pages. Your pages keep their shape."],
       ["Total Efficiency", "Rebuilds the pages around your usage, merging or removing pages."],
+      ["Favour my thumb", "Choose the hand you hold the phone in. Optimize and Total Efficiency then put each page's most-used apps on the bottom rows, on that side. No page gains or loses an icon."],
       ["Group into folders", "Builds folders such as Social, Games and Finance. You can edit them first."],
       ["Sort", "By color, A–Z, or A–Z inside every folder."],
     ]],
@@ -1870,6 +1872,12 @@ $("#sel-lock").onclick = async () => {
   sel.clear();
   render();
   toast(on ? `${what} pinned in place. Organize will leave ${can.length === 1 ? "it" : "them"} here.` : `${what} can move again`);
+};
+$("#reach").onclick = (e) => e.stopPropagation();
+$("#reach").onchange = async (e) => {
+  const value = e.target.value;
+  if (await op("set_setting", { key: "reach", value }))
+    toast(value === "off" ? "Thumb reach is off" : `Optimize and Total Efficiency will favour your ${value === "either" ? "thumbs" : value + " thumb"}`);
 };
 $("#unlock-all").onclick = async (e) => {
   e.stopPropagation();

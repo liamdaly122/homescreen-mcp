@@ -33,7 +33,8 @@ usage_trends, optimize_check and cleanup_suggestions only report.
 move_many moves several items in one step. "Most-used apps on page one" = optimize_by_usage (or
 total_efficiency to rebuild the pages). "Daily apps on page one, the rest in folders" =
 optimize_by_usage, then group_by_type with keep_first_page=True. A-Z = sort_alphabetically.
-pin_in_place keeps chosen apps or folders exactly where they are through every arranger; use it when
+Both take thumb='left'|'right'|'either' to put each page's most-used icons on the bottom rows, on
+the side of the hand that holds the phone. pin_in_place keeps chosen apps or folders exactly where they are through every arranger; use it when
 the user says an app must stay put. set_app_type corrects an app's type for good. Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
 call icon_colors first; get_icons only for the few you can't judge."""
 
@@ -421,16 +422,18 @@ async def _opens() -> dict[str, int] | str:
 
 
 @mcp.tool()
-async def optimize_by_usage(keep_first_page: bool = False) -> dict[str, Any]:
+async def optimize_by_usage(keep_first_page: bool = False, thumb: str = "off") -> dict[str, Any]:
     """Optimize: fewer swipes without changing the shape of the Home Screen. The most-used apps
     and folders move to the earliest pages and the most-used apps to each folder's first page,
     using up to 30 days of usage. The number of pages and the number of icons on each page stay
-    the same; widgets, the dock and the App Library aren't touched. Returns the estimated page
-    swipes before and after."""
+    the same; widgets, the dock and the App Library aren't touched. thumb='right', 'left' or
+    'either' also puts each page's most-used icons where that thumb lands: the bottom rows, on
+    the side of the hand that holds the phone (ask which hand if you don't know). Returns the
+    estimated page swipes before and after."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
-    return _edit(lambda lay: usage.optimize(lay, opens, keep_first_page))
+    return _edit(lambda lay: usage.optimize(lay, opens, keep_first_page, thumb))
 
 
 @mcp.tool()
@@ -479,7 +482,7 @@ def protect_apps(ids: list[str], protect: bool = True) -> dict[str, Any]:
 @mcp.tool()
 async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
                            keep_first_page: bool = False, keep: list[str] | None = None,
-                           threshold: int = 0, free_folders: bool = False) -> dict[str, Any]:
+                           threshold: int = 0, free_folders: bool = False, thumb: str = "off") -> dict[str, Any]:
     """Total Efficiency: rebuild the pages for the fewest swipes. The most-used apps and folders
     fill page 1, then page 2, and so on, so half-empty pages merge and pages that empty out are
     removed; a page is added only when the icons don't fit. Widgets stay on their pages.
@@ -489,6 +492,7 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
     free dock spots. threshold: an app is unused when used at most this many times (0 = never;
     see unused_apps for the unit). free_folders=True takes the most-used apps out of their
     folders, which saves the tap to open the folder. Protected apps (protect_apps) always stay.
+    thumb='right', 'left' or 'either' puts each page's most-used icons where that thumb lands.
     Returns swipes, folder taps and page counts before and after."""
     opens = await _opens()
     if isinstance(opens, str):
@@ -497,7 +501,7 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
     counts, _ = usage.measure(s.usage)
     keep_ids = list(keep or []) + s.protected()
     return _edit(lambda lay: usage.total_efficiency(lay, opens, unused, fill_dock, keep_first_page, keep_ids,
-                                                    threshold, counts, free_folders))
+                                                    threshold, counts, free_folders, thumb))
 
 
 @mcp.tool()
