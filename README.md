@@ -110,7 +110,7 @@ The pictures on this page use a made-up layout with placeholder icons.
 
 **The app:** download `Homescreen-<version>.dmg` from [Releases](https://github.com/liamdaly122/homescreen-mcp/releases), open it and drag Homescreen to Applications. No Python and no command line needed.
 
-The app isn't notarized by Apple (that needs a paid developer account), so the first time macOS will refuse to open it. Right-click Homescreen in Applications, choose **Open**, then **Open** again. Or, after the first try, go to System Settings › Privacy & Security and click **Open Anyway**. You only do this once.
+The app isn't notarized by Apple (that needs a paid developer account), so the first time macOS says it "could not verify" the app and won't open it. Click **Done** (not Move to Bin), then go to System Settings › Privacy & Security, scroll to Security and click **Open Anyway**. You only do this once. On macOS 14 you can also right-click Homescreen in Applications and choose **Open**. From Terminal, `xattr -dr com.apple.quarantine /Applications/Homescreen.app` does the same.
 
 **Or the Python package** (CLI, MCP server and the same editor in your browser):
 ```bash
