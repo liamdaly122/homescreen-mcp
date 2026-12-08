@@ -1,13 +1,13 @@
 [project]
 name = "homescreen-mcp"
-version = "1.1.0"
-description = "Arrange your iPhone Home Screen from your Mac: drag-and-drop app, CLI and MCP server. Keeps App Library apps in the App Library."
+version = "1.2.0"
+description = "Arrange your iPhone or iPad Home Screen from your Mac: drag-and-drop app, CLI and MCP server. Keeps App Library apps in the App Library."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Jonathan Kats" }]
 requires-python = ">=3.11"
-keywords = ["iphone", "ios", "home screen", "springboard", "mcp", "app library", "screen time"]
+keywords = ["iphone", "ipad", "ios", "home screen", "springboard", "mcp", "app library", "screen time"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
@@ -22,8 +22,9 @@ dependencies = ["pymobiledevice3>=11", "mcp>=2,<3", "pillow", "starlette>=0.40",
 dev = ["pytest", "httpx"]
 
 [project.urls]
-Homepage = "https://github.com/kats1123/homescreen-mcp"
-Issues = "https://github.com/kats1123/homescreen-mcp/issues"
+Homepage = "https://github.com/liamdaly122/homescreen-mcp"
+Issues = "https://github.com/liamdaly122/homescreen-mcp/issues"
+Upstream = "https://github.com/kats1123/homescreen-mcp"
 
 [project.scripts]
 homescreen = "homescreen.cli:main"

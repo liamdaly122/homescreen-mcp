@@ -1,8 +1,10 @@
 # Homescreen
 
-**Arrange your iPhone or iPad Home Screen from your Mac.** Drag and drop with your real icons, sort by color or by how much you use each app, keep App Library apps where they belong, then apply the layout over USB. You can also let an AI assistant do the arranging through MCP.
+**Arrange your iPhone or iPad Home Screen from your Mac.** Drag and drop with your real icons, let it rebuild your pages around the apps you actually use, group apps into folders by type, check every page before and after, then apply the layout over USB. You can also let an AI assistant do the arranging through MCP.
 
 Free and open source. Runs entirely on your Mac. No account, no server, no jailbreak.
+
+This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescreen-mcp) by Jonathan Kats. It adds Total Efficiency, folders by type, a side-by-side preview, folder deletion, iOS version checks and an automated Mac app build. See [What this fork adds](#what-this-fork-adds).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/app-dark.png">
@@ -17,11 +19,12 @@ Free and open source. Runs entirely on your Mac. No account, no server, no jailb
 - **Widgets keep their settings** (which script, which person, which city) through every apply.
 - **App Library that stays put.** Apps you keep only in the App Library stay there when you apply, and you can drag apps into or out of it. Most tools get this wrong ([why](#why-other-tools-dump-app-library-apps-onto-your-home-screen)).
 - **App Bank** to park apps, folders or widgets while you rearrange.
-- **One-click organizing:**
-  - by color
-  - A–Z
-  - by App Store category
-  - **by how much you use each app**: moves your most-used apps onto the first pages, with an estimate of how many page swipes that saves. Usage comes from the device itself (no setup) or from Screen Time synced to your Mac
+- **Optimize: fewer swipes.** Uses up to 30 days of app usage to move your most-used apps and folders onto the earliest pages, and your most-used apps onto each folder's first page. Your pages keep their shape: same number of pages, same number of icons on each. It shows the estimated page swipes before and after. Usage comes from the device itself (no setup) or from Screen Time synced to your Mac.
+- **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages **merge** and pages that empty out are **removed**; a page is **added** only when the icons don't fit. Optionally sends apps with no recorded use to the App Library and fills free dock spots with your top apps.
+- **Folders built for you, by type.** Loose apps are filed into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call: it uses the category each app declares, a table of well-known apps, and the app's name. Grouping by App Store category (a lookup on Apple's public API) is there too.
+- **Create, rename and delete folders** in the editor, through MCP and from the command line. Deleting can put the apps back on the page or send them to the App Library.
+- **Side-by-side preview of every page.** Before you apply, each page is shown as it is on the device next to how it will look, with the icons that move outlined and added or removed pages marked.
+- **Other one-click sorts:** by color, A–Z, and A–Z inside folders.
 - **Undo/redo** for every change, multi-select, search, and swap (⌥-drop).
 - **Safe apply:**
   1. Nothing reaches the phone until you review and apply.
@@ -29,24 +32,28 @@ Free and open source. Runs entirely on your Mac. No account, no server, no jailb
   3. The result is read back and verified.
   4. A failed write is never blindly retried.
   5. Any backup can be restored in one click.
-- **AI assistant (MCP):** 30 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
-- **CLI** for scripting: `homescreen read | show | diff | apply | backups | restore | probe | ui`.
+- **AI assistant (MCP):** 35 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | doctor | probe | ui`.
 
 ## Requirements
 
 - A Mac with Apple silicon and macOS 14 or later (the app). The Python package also runs on Intel Macs with Python 3.11+.
 - An iPhone or iPad connected by USB and trusted ("Trust This Computer").
-- Tested with iOS 27.0.1 (iPhone 17 Pro Max), iOS 26.6.2 (iPhone 17 Pro), iPadOS 26.6.2 (iPad Air 13") and the iOS 27.2 simulator. Other versions may work; the safety checks will tell you if a write didn't land as planned.
+- **iOS 18 or iPadOS 18, or later.**
+  - *Tested* (a write was verified on a real device): iOS 27.0.1 (iPhone 17 Pro Max), iOS 26.6.2 (iPhone 17 Pro), iPadOS 26.6.2 (iPad Air 13") and the iOS 27.2 simulator.
+  - *Expected to work, not yet confirmed*: every other version from 18 up. They use the same USB services and layout format, but nobody has verified a write on them. The app says so before you apply, and the usual safety net applies: backup first, read back after.
+  - Before iOS 18: reading should work, applying is at your own risk, and gaps are never sent (they don't exist there).
+  - Run `homescreen doctor` for a read-only check of your device and version. It writes nothing.
 
 ## Install
 
-**The app:** download `Homescreen-<version>.dmg` from [Releases](https://github.com/kats1123/homescreen-mcp/releases), open it and drag Homescreen to Applications.
+**The app:** download `Homescreen-<version>.dmg` from [Releases](https://github.com/liamdaly122/homescreen-mcp/releases), open it and drag Homescreen to Applications. No Python and no command line needed.
 
 The app isn't notarized by Apple (that needs a paid developer account), so the first time macOS will refuse to open it. Right-click Homescreen in Applications, choose **Open**, then **Open** again. Or, after the first try, go to System Settings › Privacy & Security and click **Open Anyway**. You only do this once.
 
 **Or the Python package** (CLI, MCP server and the same editor in your browser):
 ```bash
-pipx install git+https://github.com/kats1123/homescreen-mcp
+pipx install git+https://github.com/liamdaly122/homescreen-mcp
 homescreen ui
 ```
 
@@ -54,8 +61,9 @@ homescreen ui
 
 1. Open Homescreen and plug in your iPhone or iPad. Unlock it and tap **Trust** if asked.
 2. Pick the device at the top if several are connected, then click **Read**.
-3. Rearrange.
-4. Click **Review & Apply**.
+3. Rearrange by hand, or use the **Organize** menu (Optimize, Total Efficiency, Group into folders by type, sorts).
+4. Click **Preview** to see every page before and after, side by side.
+5. Click **Review & Apply**. It shows the same comparison, then writes the layout.
 
 Before a big rearrangement, **unhide any hidden Home Screen pages** on the phone (long-press the Home Screen, tap the page dots). iOS doesn't report which pages are hidden, so apps could otherwise end up on a page you can't see.
 
@@ -77,9 +85,24 @@ or to Claude Desktop (`claude_desktop_config.json`):
 ```json
 { "mcpServers": { "homescreen": { "command": "homescreen-mcp" } } }
 ```
-Then ask things like *"organize my apps by color"*, *"put the apps I use most on page 1"* or *"file my loose apps into folders that make sense"*.
+Then ask things like *"organize my apps by color"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
 
 The assistant edits a draft. You apply it in the app (`homescreen ui`, then Review & Apply) or with `homescreen apply <token>`. To let the assistant apply by itself, start the server with `HOMESCREEN_ALLOW_APPLY=1`.
+
+## What this fork adds
+
+| | Upstream 1.1.0 | This fork |
+|---|---|---|
+| Usage-based arranging | One mode that refills the pages | **Optimize** (pages keep their shape) and **Total Efficiency** (merges, removes and adds pages; optional unused apps to the App Library; optional dock fill) |
+| Usage window | All memory reports on the device | The last 30 days, from either source |
+| Folders by type | App Store category lookup (network) in the editor | **Offline grouping by type** in the editor and as one MCP tool (`group_by_type`); large groups split across folder pages; the holes left behind are closed |
+| Folder management | Create, rename, remove | Also **delete with apps to the App Library**, a `homescreen folder` command, and a `delete_folder` MCP tool |
+| Preview | List of moves in the apply dialog | **Every page before and after, side by side**, in the editor and in `homescreen preview` |
+| iPad and other grids | Grid read from the device | Gaps are now written on the device's own grid (they were always written as 4×6), exact placement through MCP uses the device's rows and columns, and both optimizers keep iPad widget pages in the shape iPadOS gave them |
+| iOS versions | Tested versions listed | A stated floor of **iOS 18**, a per-version support level shown before applying, no gap data sent to versions without gaps, and `homescreen doctor` |
+| Mac app | Built by hand | **Built and attached to a GitHub Release automatically** when a version tag is pushed |
+
+Not verified in this fork: the new code was tested with the automated tests and in the editor against saved layouts, not on a physical device. The Mac app build workflow has not run yet.
 
 ## Why other tools dump App Library apps onto your Home Screen
 
@@ -113,6 +136,7 @@ Keys it leaves out (Today View, page IDs) keep their values on the phone. Any in
   - no folders or widgets inside folders
   - no item lost or duplicated, and an empty App Bank
 - **Screen Time** comes from the Biome `App.InFocus` streams macOS keeps for synced devices. Page swipes are estimated as page *N* costing *N−1* swipes, plus folder pages, with the dock free.
+- **App types** come from `LSApplicationCategoryType` in each app's own Info.plist (the device reports it with the installed-app list), then a built-in table of well-known apps, then any App Store genre already cached, then words in the app's name. See `homescreen/apptypes.py`.
 - **Local only.** The app listens on 127.0.0.1, and every change request needs a per-launch token. The one optional network call is *Group by App Store category*: it sends bundle IDs to Apple's public lookup API, asks first, and caches the results.
 
 Data (drafts, backups, icon cache) lives in `~/Library/Application Support/homescreen-mcp`.
@@ -130,7 +154,9 @@ Data (drafts, backups, icon cache) lives in `~/Library/Application Support/homes
 ## Limitations
 
 - Hidden pages and gaps made on the phone itself can't be read (see above).
-- **iPad support is new.** The grid, dock size and folder size come from the device (an iPad Air 13" reports 5×6, a 26-app dock and 16 per folder page), and arranging through MCP or the CLI works (tested on iPadOS 26.6.2). The editor draws the iPad's grid. iPad widget sizes don't map onto the icon grid like iPhone ones, so a widget page is only accepted when it keeps the shape iPadOS gave it.
+- **iPad support is new.** The grid, dock size and folder size come from the device (an iPad Air 13" reports 5×6, a 26-app dock and 16 per folder page), and arranging through MCP or the CLI works (tested on iPadOS 26.6.2). The editor draws the iPad's grid. iPad widget sizes don't map onto the icon grid like iPhone ones, so a widget page is only accepted when it keeps the shape iPadOS gave it. Optimize and Total Efficiency respect that: on such a page they only swap which apps sit in the icon spots.
+- **Other iPhone grids, including iPhone Duo.** Nothing in Homescreen assumes 4×6 any more: the grid, dock and folder sizes all come from what the device reports, so an iPhone with a different grid is laid out on its own grid. This has not been tested on an iPhone Duo. If it keeps a separate layout for each of its screens, Homescreen only sees the one SpringBoard reports over USB. Run `homescreen doctor` on one and please open an issue with the output.
+- **Usage data decides what counts as "unused".** Total Efficiency only offers to send unused apps to the App Library when at least five apps have recorded use, and it never deletes anything: the apps stay installed and the step can be undone.
 - A few system apps that iOS never shows on the Home Screen are listed in `NEVER_ON_HOME_SCREEN` (`homescreen/device.py`). If a write reports one under `added_by_ios`, add it there.
 
 ## Development
@@ -141,8 +167,17 @@ macapp/build.sh
 ```
 It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shell`, ad-hoc signs the app and makes a DMG.
 
+**Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git clone https://github.com/kats1123/homescreen-mcp && cd homescreen-mcp
+git tag v1.2.0
+```
+```bash
+git push origin v1.2.0
+```
+The workflow runs the tests, builds `Homescreen-1.2.0.dmg` and attaches it to a new GitHub Release. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+
+```bash
+git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/python -m pytest -q tests
 ```

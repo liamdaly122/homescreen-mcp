@@ -213,7 +213,7 @@ def _sort_folders(lay: Layout, opens: dict[str, int]) -> None:
 def _as_laid_out(lay: Layout, page: list[Node]) -> bool:
     """A page that holds more than the grid math allows (iPad widget pages). It is only valid in
     the shape the device gave it, so it keeps its widgets in place and its number of icons."""
-    return sum(n.slots for n in page) > lay.page_slots
+    return any(n.kind == "widget" for n in page) and sum(n.slots for n in page) > lay.page_slots
 
 
 def _refill(lay: Layout, pages: list[list[Node]], ranked: list[Node], keep_sizes: bool) -> list[list[Node]]:

@@ -16,7 +16,7 @@ import plistlib
 from pathlib import Path
 from typing import Any, Callable
 
-from . import colors
+from . import apptypes, colors, compat
 from .device import Source
 from .model import Grid, Layout, LayoutError, Node, structure
 
@@ -143,10 +143,54 @@ class Session:
         self.device_id: str | None = device
         self.info: dict[str, Any] = {}
         self.grid = Grid()
+        self._installed: dict[str, dict[str, Any]] | None = None  # installed apps, asked once per read
         self.usage: dict[str, Any] | None = None  # Screen Time opens, loaded on request
         self._undo: list[tuple[Any, ...]] = []
         self._redo: list[tuple[Any, ...]] = []
         self._load_draft()
+
+    @property
+    def grid(self) -> Grid:
+        return self._grid
+
+    @grid.setter
+    def grid(self, g: Grid) -> None:
+        self._grid = g
+        self.source.grid = g  # gaps are written on the device's own grid
+
+    def support(self) -> dict[str, Any]:
+        """How well this device's iOS version is known to work (see compat)."""
+        return compat.support(self.info.get("ProductVersion"), self.info.get("ProductType"))
+
+    def _pins_to_write(self, lay: Layout) -> list[dict[str, int]] | None:
+        """Gaps exist from iOS 18; older versions get none."""
+        return pins_by_page(lay) if compat.supports_gaps(self.info.get("ProductVersion")) else None
+
+    # ---- app types ----------------------------------------------------------------
+
+    async def app_types(self, genres: dict[str, str] | None = None) -> dict[str, str]:
+        """A type (Social, Games, Finance, ...) for every app in the draft, worked out on this
+        Mac: the category each app declares (read from the device), a built-in table of
+        well-known apps, any App Store genres already cached, then its name. Apps that fit no
+        type are left out. genres: App Store genres to use as well (see organize.fetch_categories)."""
+        lay = self.require()
+        if self._installed is None and hasattr(self.source, "installed_apps"):
+            try:
+                self._installed = await self.source.installed_apps()
+            except Exception:
+                self._installed = None  # not connected: the other signals still work
+        cache = self.dir / "categories.json"
+        cached = json.loads(cache.read_text()) if cache.exists() else {}
+        cached.update(genres or {})
+        out: dict[str, str] = {}
+        for n in lay.nodes.values():
+            if n.kind != "app" or not n.bundle_id:
+                continue
+            declared = ((self._installed or {}).get(n.bundle_id) or {}).get("LSApplicationCategoryType")
+            t = apptypes.classify(n.bundle_id, n.name, declared, cached.get(n.bundle_id))
+            if t:
+                out[n.id] = t
+        return out
 
     # ---- persistence ------------------------------------------------------------
 
@@ -357,6 +401,7 @@ class Session:
         self.device_id = info.get("UniqueDeviceID") or self.source.name
         self.info = {k: v for k, v in info.items() if k in ("DeviceName", "ProductType", "ProductVersion")}
         self.grid = Grid.from_metrics(info.get("icon_metrics"))
+        self._installed = None
         state, library = await self._read_source()
         reads = self._dev_dir("reads")
         (reads / f"{_stamp()}.plist").write_bytes(_pack(state, library))
@@ -367,6 +412,7 @@ class Session:
         self._redo.clear()
         self._save_draft()
         return {"device": {k: v for k, v in info.items() if k != "UniqueDeviceID"},
+                "grid": self.grid.to_dict(), "support": self.support(),
                 **self.layout.summary()["counts"]}
 
     def reset(self) -> None:
@@ -477,7 +523,7 @@ class Session:
         if structure(now, now_lib) != structure(lay.source, lay.source_library):
             raise LayoutError("the phone's layout changed since it was read (app installed or moved?). "
                               "Read again and redo the edits.")
-        return await self._write_verified(lay.to_state(), lay.to_library(), "before-apply", pins_by_page(lay))
+        return await self._write_verified(lay.to_state(), lay.to_library(), "before-apply", self._pins_to_write(lay))
 
     def backups(self) -> list[str]:
         return sorted(p.name for p in self._dev_dir("backups").glob("*.plist"))
@@ -487,4 +533,5 @@ class Session:
         if not p.exists() or p.parent != self._dev_dir("backups"):
             raise LayoutError(f"no backup named {name!r}")
         data = p.read_bytes()
-        return await self._write_verified(*_unpack(data), "before-restore", _unpack_pins(data))
+        pins = _unpack_pins(data) if compat.supports_gaps(self.info.get("ProductVersion")) else None
+        return await self._write_verified(*_unpack(data), "before-restore", pins)

@@ -13,18 +13,23 @@ from .model import Layout, LayoutError
 
 ALLOW_APPLY = os.environ.get("HOMESCREEN_ALLOW_APPLY") == "1"
 
-INSTRUCTIONS = """Arrange an iPhone Home Screen. Workflow: read_phone -> show_layout -> edit the
-draft (arrange / move / create_folder / sort_* / file_into_folders ...) -> diff -> render_preview
--> apply only when the user explicitly asks. Every edit is one undo step (undo / redo).
+INSTRUCTIONS = """Arrange an iPhone or iPad Home Screen. Workflow: read_phone -> show_layout -> edit the
+draft (arrange / move / create_folder / sort_* / group_by_type / optimize_by_usage /
+total_efficiency ...) -> diff -> render_preview -> apply only when the user explicitly asks.
+Every edit is one undo step (undo / redo).
 Item ids: apps use their bundle id; folders and widgets use folder:N / widget:N.
 Targets: 'dock', 'library', 'bank' (a holding tray; empty it before applying), 'page:N'
 (1-based; N = last+1 makes a new page), 'folder:<id>[:N]'.
 To take an app off the Home Screen, move it to 'library' (App Library only). Leaving it out
-does NOT work: iOS puts it back. Pages hold 24 slots (6 rows x 4 columns); widgets take
-small=2x2, medium=4x2, large=4x4. place_at puts an item in an exact spot, leaving gaps; any move
-drops that. iOS doesn't report gaps made on the phone over USB, so those close on apply. Folders hold 9 per page. Leave page 1 and the dock alone unless asked: they are
-muscle memory. To sort by color, call icon_colors first; get_icons only for the few you
-can't judge."""
+does NOT work: iOS puts it back. The grid comes from the device: read_phone and device_info
+return it (cols, rows, dock size, apps per folder page). An iPhone has 6 rows x 4 columns (24
+slots), a dock of 4 and 9 apps per folder page; iPads are larger. iPhone widgets take small=2x2,
+medium=4x2, large=4x4. place_at puts an item in an exact spot, leaving gaps; any move drops
+that. iOS doesn't report gaps made on the device over USB, so those close on apply. Leave page 1
+and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usage keeps the
+pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
+adds). Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
+call icon_colors first; get_icons only for the few you can't judge."""
 
 mcp = MCPServer("homescreen", instructions=INSTRUCTIONS)
 
@@ -46,9 +51,19 @@ def _edit(fn: Callable[[Layout], Any]) -> dict[str, Any]:
 
 @mcp.tool()
 async def read_phone() -> dict[str, Any]:
-    """Read the Home Screen from the connected iPhone and start a fresh draft from it.
-    Discards any unapplied draft."""
+    """Read the Home Screen from the connected iPhone or iPad and start a fresh draft from it.
+    Discards any unapplied draft. Returns the device, its grid and how well its iOS version is
+    known to work."""
     return await session().read()
+
+
+@mcp.tool()
+def device_info() -> dict[str, Any]:
+    """The device the draft was read from: name, model, iOS version, how well that version is
+    known to work, and its grid (cols, rows, dock size, apps per folder page)."""
+    s = session()
+    s.require()
+    return {"device": s.info, "grid": s.grid.to_dict(), "support": s.support()}
 
 
 @mcp.tool()
@@ -123,6 +138,41 @@ def dissolve_folder(folder_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def delete_folder(folder_id: str, apps_to: str = "page") -> dict[str, Any]:
+    """Delete a folder. apps_to='page': its apps take the folder's place on the page.
+    apps_to='library': its apps leave the Home Screen for the App Library."""
+    return _edit(lambda lay: lay.delete_folder(folder_id, apps_to))
+
+
+@mcp.tool()
+async def app_types(ids: list[str] | None = None) -> dict[str, str]:
+    """The type of each app (Social, Games, Finance, Travel, ...), worked out on this Mac with no
+    network call: the category the app declares, a table of well-known apps, cached App Store
+    genres, then its name. Apps that fit no type are left out."""
+    types = await session().app_types()
+    return types if ids is None else {i: types[i] for i in ids if i in types}
+
+
+@mcp.tool()
+async def group_by_type(keep_first_page: bool = True, min_size: int = 2,
+                        use_app_store: bool = False) -> dict[str, Any]:
+    """Build folders automatically: loose apps go into a folder named after their type (Social,
+    Games, Finance, ...). They join an existing folder with that name, or a new one when at
+    least min_size apps share the type. Works offline. use_app_store=True also asks Apple's
+    public lookup API for genres (sends bundle ids), which classifies more apps; only set it
+    when the user is fine with that. Page 1 is left alone by default."""
+    s = session()
+    lay = s.require()
+    genres = None
+    if use_app_store:
+        ids = [n.id for n in lay.nodes.values() if n.kind == "app"]
+        genres = organize.fetch_categories(ids, DATA / "categories.json")
+    types = await s.app_types(genres)
+    return _edit(lambda lay: organize.into_folders(
+        lay, organize.type_groups(lay, types, keep_first_page), keep_first_page, max(1, min_size), compact=True))
+
+
+@mcp.tool()
 def file_into_folders(groups: dict[str, list[str]], keep_first_page: bool = True) -> dict[str, Any]:
     """File loose apps into folders: {folder name: [app ids]}. Apps join an existing folder
     with that name, or a new folder (2+ apps). Apps on page 1 are left alone by default."""
@@ -162,7 +212,11 @@ def app_store_categories(ids: list[str] | None = None) -> dict[str, str]:
 def place_at(item_id: str, page: int, row: int, column: int) -> dict[str, Any]:
     """Put an item in an exact spot (row 1-6, column 1-4) on a page, leaving empty spaces
     around it, like dragging it to an empty spot on the iPhone. Other items flow around it."""
-    return _edit(lambda lay: lay.pin(item_id, page, (row - 1) * 4 + (column - 1)))
+    def run(lay: Layout) -> None:
+        if not (1 <= row <= lay.grid.rows and 1 <= column <= lay.grid.cols):
+            raise LayoutError(f"this device's pages have {lay.grid.rows} rows and {lay.grid.cols} columns")
+        lay.pin(item_id, page, (row - 1) * lay.grid.cols + (column - 1))
+    return _edit(run)
 
 
 @mcp.tool()
@@ -194,13 +248,11 @@ async def screen_time(days: int = 30, source: str = "device") -> dict[str, Any]:
             "swipes_in_draft": usage.swipes(lay, u["opens"])}
 
 
-@mcp.tool()
-async def optimize_by_usage(keep_first_page: bool = False) -> dict[str, Any]:
-    """Most-used apps and folders onto the earliest pages, most-used apps onto each folder's
-    first page (usage from screen_time, else the device's memory reports, else Screen Time).
-    Widgets keep their pages; dock and App Library untouched."""
+async def _opens() -> dict[str, int] | str:
+    """Usage already loaded by screen_time, else the device's memory reports, else Screen Time
+    on this Mac (both cover up to the last 30 days). An error string when there is none."""
     s = session()
-    if s.usage is None:
+    if s.usage is None or not s.usage.get("ok"):
         try:
             await s.load_device_usage()
         except Exception:
@@ -208,9 +260,36 @@ async def optimize_by_usage(keep_first_page: bool = False) -> dict[str, Any]:
         if not (s.usage or {}).get("ok"):
             s.load_usage()
     if not s.usage.get("ok"):
-        return {"ok": False, "error": s.usage.get("error")}
-    opens = s.usage["opens"]
+        return str(s.usage.get("error") or "no usage data")
+    return s.usage["opens"]
+
+
+@mcp.tool()
+async def optimize_by_usage(keep_first_page: bool = False) -> dict[str, Any]:
+    """Optimize: fewer swipes without changing the shape of the Home Screen. The most-used apps
+    and folders move to the earliest pages and the most-used apps to each folder's first page,
+    using up to 30 days of usage. The number of pages and the number of icons on each page stay
+    the same; widgets, the dock and the App Library aren't touched. Returns the estimated page
+    swipes before and after."""
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
     return _edit(lambda lay: usage.optimize(lay, opens, keep_first_page))
+
+
+@mcp.tool()
+async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
+                           keep_first_page: bool = False) -> dict[str, Any]:
+    """Total Efficiency: rebuild the pages for the fewest swipes. The most-used apps and folders
+    fill page 1, then page 2, and so on, so half-empty pages merge and pages that empty out are
+    removed; a page is added only when the icons don't fit. Widgets stay on their pages.
+    unused='keep' puts apps with no recorded use on the last pages; unused='library' sends them
+    to the App Library, which removes whole pages (ask the user first). fill_dock=True puts the
+    most-used apps into free dock spots. Returns swipes and page counts before and after."""
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    return _edit(lambda lay: usage.total_efficiency(lay, opens, unused, fill_dock, keep_first_page))
 
 
 @mcp.tool()
@@ -266,7 +345,8 @@ def diff() -> dict[str, Any]:
 
 @mcp.tool()
 async def render_preview() -> dict[str, Any]:
-    """Write an HTML preview (draft vs phone, moved icons outlined) and return its path."""
+    """Write an HTML preview and return its path: every page side by side, as it is on the
+    device and as the draft would make it, with moved icons outlined."""
     path = await preview.render(session(), DATA / "preview.html")
     return {"path": str(path)}
 

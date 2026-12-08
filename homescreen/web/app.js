@@ -101,8 +101,9 @@ function toast(msg, kind = "") {
   toast.timer = setTimeout(() => { t.hidden = true; }, kind === "error" ? 6000 : 3000);
 }
 
-function modal({ title, body, actions }) {
+function modal({ title, body, actions, wide }) {
   return new Promise((resolve) => {
+    $("#modal .modal-card").classList.toggle("wide", !!wide);
     $("#modal-title").textContent = title;
     const b = $("#modal-body");
     b.replaceChildren();
@@ -171,6 +172,7 @@ function render() {
   }
   const d = V.device || {};
   $("#device").textContent = [d.DeviceName, d.ProductVersion && (D() === "iPad" ? "iPadOS " : "iOS ") + d.ProductVersion].filter(Boolean).join(" · ") || V.source;
+  $("#device-btn").title = (V.support && V.support.note) || "Choose a device";
   $("#read").textContent = "Read " + D();
   $("#undo").disabled = !V.history.undo;
   $("#redo").disabled = !V.history.redo;
@@ -403,7 +405,7 @@ function renderSelection() {
 function renderFooter() {
   const s = $("#summary");
   const btn = $("#review");
-  if (!V || !V.loaded) { s.textContent = "Read your device to start"; btn.disabled = true; return; }
+  if (!V || !V.loaded) { s.textContent = "Read your device to start"; btn.disabled = true; $("#compare").disabled = true; return; }
   const d = V.diff;
   s.replaceChildren();
   const add = (t, b) => { if (b) { s.appendChild(el("b", null, t)); } else s.appendChild(document.createTextNode(t)); };
@@ -416,6 +418,7 @@ function renderFooter() {
   }
   if (d.problems.length) s.appendChild(el("span", "problem", ` · ${d.problems.length} problem${d.problems.length > 1 ? "s" : ""}`));
   btn.disabled = !d.items_moved && d.pages_before === d.pages_after && !d.gaps_changed;
+  $("#compare").disabled = btn.disabled;
 }
 
 // ---- interaction -----------------------------------------------------------------------
@@ -645,27 +648,122 @@ async function readDevice() {
   }
 }
 
-async function review() {
+// ---- side-by-side preview ------------------------------------------------------------------
+
+// One page, drawn small and not editable. items carry pos = [row, col, width, height].
+function miniPage(items, marks) {
+  const { cols, rows } = G();
+  const grid = el("div", "pv-grid");
+  grid.style.setProperty("--cols", cols);
+  grid.style.setProperty("--rows", rows);
+  for (const it of items) {
+    let node;
+    if (it.kind === "widget") {
+      node = el("div", "pv-widget", it.name);
+    } else {
+      node = el("div", "pv-item" + (it.kind === "folder" ? " folder" : ""));
+      if (it.kind === "folder") {
+        const tile = el("div", "tile");
+        for (const k of (it.pages || []).flat().slice(0, 9)) tile.appendChild(iconImg(k, "mini"));
+        node.appendChild(tile);
+        if ((it.pages || []).flat().some((k) => marks.has(k.id))) node.classList.add("moved");
+      } else {
+        node.appendChild(iconImg(it));
+      }
+      node.appendChild(el("div", "name", it.name));
+      if (marks.has(it.id)) node.classList.add("moved");
+    }
+    node.title = it.name;
+    if (it.pos) {
+      const [r, c, w, h] = it.pos;
+      node.style.gridRow = `${r + 1} / span ${h}`;
+      node.style.gridColumn = `${c + 1} / span ${w}`;
+    }
+    grid.appendChild(node);
+  }
+  return grid;
+}
+
+function miniDock(items, marks) {
+  const row = el("div", "pv-dock");
+  row.style.setProperty("--pv-w", Math.max(4, G().cols));
+  for (const it of items) {
+    const node = el("div", "pv-item" + (marks.has(it.id) ? " moved" : ""));
+    node.append(iconImg(it), el("div", "name", it.name));
+    node.title = it.name;
+    row.appendChild(node);
+  }
+  return row;
+}
+
+// Every page as it is on the device (left) and as the draft makes it (right).
+function compareView(before) {
+  const marks = new Set(V.moved);
+  const box = el("div", "pv");
+  const head = el("div", "pv-row pv-head");
+  head.append(el("div", "pv-label"), el("div", "pv-col", `On your ${D()} now`), el("div", "pv-col", "After you apply"));
+  box.appendChild(head);
+  const pair = (label, a, b, note) => {
+    const row = el("div", "pv-row");
+    const l = el("div", "pv-label");
+    l.appendChild(el("b", null, label));
+    if (note) l.appendChild(el("span", note.cls || "", note.text));
+    const side = (content, emptyText) => {
+      const c = el("div", "pv-col");
+      c.appendChild(content || el("div", "pv-none", emptyText));
+      return c;
+    };
+    row.append(l, side(a, "No such page yet"), side(b, "Page removed"));
+    box.appendChild(row);
+  };
+  pair("Dock", miniDock(before.dock, new Set()), miniDock(V.dock, marks));
+  const n = Math.max(before.pages.length, V.pages.length);
+  for (let i = 0; i < n; i++) {
+    const a = before.pages[i], b = V.pages[i];
+    const changed = b ? b.filter((it) => marks.has(it.id) || (it.pages || []).flat().some((k) => marks.has(k.id))).length : 0;
+    const note = !a ? { text: "new page", cls: "add" } : !b ? { text: "removed", cls: "gone" }
+      : changed ? { text: `${changed} changed` } : { text: "no change", cls: "same" };
+    pair(`Page ${i + 1}`, a && miniPage(a, new Set()), b && miniPage(b, marks), note);
+  }
+  if (before.library !== null && V.library !== null && before.library !== V.library.length) {
+    const d = V.library.length - before.library;
+    box.appendChild(el("p", "pv-lib", `App Library: ${before.library} → ${V.library.length} apps (${d > 0 ? "+" : ""}${d})`));
+  }
+  return box;
+}
+
+async function review(applyStep = true) {
   const d = V.diff;
+  let before;
+  try { before = await api("/api/before"); } catch (e) { return toast(e.message, "error"); }
   const body = el("div");
   const stats = el("div", "stats");
   const stat = (n, t) => { const x = el("div"); x.appendChild(el("b", null, String(n))); x.appendChild(document.createTextNode(t)); stats.appendChild(x); };
   stat(d.items_moved, "apps moved");
   stat(d.to_app_library, "to App Library");
   stat(`${d.pages_before}→${d.pages_after}`, "pages");
+  if (V.usage && V.usage.ok && V.usage.original) stat(`${V.usage.original.toLocaleString()}→${V.usage.now.toLocaleString()}`, "est. swipes");
   body.appendChild(stats);
   if (d.problems.length) {
     const ul = el("ul", "problems");
     for (const p of d.problems) ul.appendChild(el("li", null, p));
     body.appendChild(ul);
   }
+  body.appendChild(compareView(before));
+  const det = el("details", "pv-moves");
+  det.appendChild(el("summary", null, `List of moves (${Object.keys(V.moves).length})`));
   const ul = el("ul", "moves");
   for (const [k, v] of Object.entries(V.moves)) {
     const li = el("li");
     li.append(el("span", null, k.replace(/ \[.*\]$/, "")), el("span", "to", v));
     ul.appendChild(li);
   }
-  body.appendChild(ul);
+  det.appendChild(ul);
+  body.appendChild(det);
+  if (!applyStep) {
+    return modal({ title: "Before and after", body, wide: true, actions: [{ label: "Close", primary: true, value: () => null }] });
+  }
+  if (V.support && V.support.note) body.appendChild(el("p", "pv-warn", V.support.note));
   if (V.gaps && !V.gaps.readable) {
     body.appendChild(el("p", null, `Gaps: iOS doesn't report empty spaces or hidden pages over USB, so any gaps made on the ${D()} itself will close. `
       + (V.gaps.count ? `The ${V.gaps.count} placed item${V.gaps.count > 1 ? "s" : ""} you set here keep their spots.` : "To keep a gap, place the app in that spot here.")));
@@ -673,7 +771,7 @@ async function review() {
   body.appendChild(el("p", null, `Your current layout is backed up first. After writing, the app reads the ${D()} again to check the result.`));
   const actions = [{ label: d.problems.length ? "Close" : "Cancel", value: () => false }];
   if (!d.problems.length) actions.push({ label: "Apply", primary: true, value: () => true });
-  if (!(await modal({ title: d.problems.length ? "Fix these first" : `Apply to ${D()}`, body, actions }))) return;
+  if (!(await modal({ title: d.problems.length ? "Fix these first" : `Apply to ${D()}`, body, actions, wide: true }))) return;
   try {
     const res = await withBusy(`Writing to your ${D()}…`, () => api("/api/apply", { token: d.apply_token }));
     setView(res.view);
@@ -755,10 +853,48 @@ async function organize(name) {
     if (!ok) return;
     return withBusy("Looking up categories…", () => op(name, { keep_first_page: keep }));
   }
+  if (name === "total_efficiency") return totalEfficiency();
+  if (name === "group_types") {
+    const before = V.pages.flat().filter((it) => it.kind === "folder").length;
+    const ok = await withBusy("Grouping apps by type…", () => op(name, { keep_first_page: keep }));
+    if (ok) {
+      const made = V.pages.flat().filter((it) => it.kind === "folder").length - before;
+      toast(V.diff.items_moved ? `Filed apps into folders by type${made > 0 ? ` (${made} new folder${made > 1 ? "s" : ""})` : ""}` : "No loose apps to group", "ok");
+    }
+    return ok;
+  }
   const label = { sort_color: "Sorting by color…", optimize_usage: "Optimizing by usage…" }[name];
   const args = ["sort_color", "sort_alpha"].includes(name) ? { keep_first_page: keep }
     : name === "optimize_usage" ? { keep_first_page: false } : {};
   return label ? withBusy(label, () => op(name, args)) : op(name, args);
+}
+
+// Total Efficiency rebuilds the pages, so it asks first.
+async function totalEfficiency() {
+  const body = el("div");
+  body.appendChild(el("p", null, "Rebuilds your pages around how much you use each app (up to the last 30 days). Your most-used apps and folders fill page 1, then page 2, and so on. Half-empty pages merge, pages that empty out are removed, and a page is added only if the icons don't fit. Widgets stay on their pages."));
+  const check = (text, disabled) => {
+    const l = el("label", "opt");
+    const c = el("input");
+    c.type = "checkbox";
+    c.disabled = !!disabled;
+    l.append(c, el("span", null, text));
+    body.appendChild(l);
+    return c;
+  };
+  const lib = check("Send apps with no recorded use to the App Library (they stay installed)", V.library === null);
+  const dock = check("Fill free dock spots with my most-used apps", V.dock.length >= G().dock);
+  const first = check("Leave page 1 alone");
+  body.appendChild(el("p", null, "This only changes the draft. You can undo it, and nothing reaches the device until you apply."));
+  const go = await modal({ title: "Total Efficiency", body, actions: [
+    { label: "Cancel", value: () => false },
+    { label: "Rebuild pages", primary: true, value: () => true },
+  ] });
+  if (!go) return;
+  const pages = V.pages.length;
+  const ok = await withBusy("Rebuilding your pages…", () => op("total_efficiency",
+    { unused: lib.checked ? "library" : "keep", fill_dock: dock.checked, keep_first_page: first.checked }));
+  if (ok) toast(V.pages.length === pages ? `Rebuilt ${pages} pages` : `Pages: ${pages} → ${V.pages.length}`, "ok");
 }
 
 // ---- wiring ------------------------------------------------------------------------------
@@ -783,6 +919,11 @@ $("#help").onclick = () => {
     ["Hold ⌥ Option while dropping on an icon", "swap the two"],
     ["Drop on an empty spot", "place it exactly there, leaving gaps (blue dot = placed)"],
     ["⌘-click", "select several, then New folder or To App Library"],
+    ["Click a folder", "rename it, add folder pages, remove it or delete it with its apps"],
+    ["Organize › Optimize", "most-used apps onto the earliest pages; your pages keep their shape"],
+    ["Organize › Total Efficiency", "rebuilds the pages: merges, removes and adds pages around your usage"],
+    ["Organize › Group into folders by type", "builds folders like Social, Games and Finance for you"],
+    ["Preview", "every page before and after, side by side"],
     ["Delete", "send the selected apps to the App Library"],
     ["App Bank", "park items while you rearrange; empty it before applying"],
     ["⌘Z / ⇧⌘Z", "undo / redo, as far back as you like"],
@@ -803,7 +944,8 @@ $("#redo").onclick = () => op("redo");
 $("#reset").onclick = async () => {
   if (await confirmBox("Reset all changes?", `Go back to the layout as read from the ${D()}. You can undo this.`, "Reset", true)) op("reset");
 };
-$("#review").onclick = review;
+$("#review").onclick = () => review(true);
+$("#compare").onclick = () => review(false);
 $("#backups-btn").onclick = () => showBackups().catch((e) => toast(e.message, "error"));
 $("#organize-btn").onclick = (e) => { e.stopPropagation(); $("#organize-menu").hidden = !$("#organize-menu").hidden; };
 document.querySelectorAll("#organize-menu [data-op]").forEach((b) => { b.onclick = () => organize(b.dataset.op); });
@@ -836,6 +978,16 @@ $("#folder-dissolve").onclick = async () => {
   if (f && await confirmBox(`Remove “${f.name}”?`, "Its apps go back to where the folder was.", "Remove folder", true)) {
     openFolder = null;
     op("dissolve_folder", { id: f.id });
+  }
+};
+$("#folder-delete").onclick = async () => {
+  const f = findItem(openFolder);
+  if (!f) return;
+  if (V.library === null) return toast("This device doesn't expose the App Library", "error");
+  const n = (f.pages || []).flat().length;
+  if (await confirmBox(`Delete “${f.name}” and its apps?`, `The folder is removed and its ${n} app${n === 1 ? "" : "s"} go to the App Library. They stay installed.`, "Delete folder", true)) {
+    openFolder = null;
+    op("delete_folder", { id: f.id, to: "library" });
   }
 };
 $("#board").addEventListener("click", (e) => {

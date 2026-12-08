@@ -16,7 +16,9 @@ import plistlib
 from dataclasses import dataclass, field
 from typing import Any
 
-# Grid slots a widget takes on an iPhone page (4 columns x 6 rows = 24 slots).
+# Grid slots a widget takes on an iPhone page (4 columns x 6 rows = 24 slots). Every other
+# number comes from the device's own icon metrics (see Grid), so iPads and iPhones with a
+# different grid are laid out on the grid they report.
 WIDGET_SLOTS = {"small": 4, "medium": 8, "large": 16, "extralarge": 32}
 WIDGET_DIMS = {"small": (2, 2), "medium": (4, 2), "large": (4, 4), "extralarge": (4, 4)}  # columns, rows
 GRID_COLS, GRID_ROWS = 4, 6
@@ -468,6 +470,24 @@ class Layout:
         c, i = self.locate(folder_id)
         c[i:i + 1] = [x for p in folder.children for x in p]
         self.pins.pop(folder_id, None)
+        del self.nodes[folder_id]
+
+    def delete_folder(self, folder_id: str, to: str = "page") -> None:
+        """Delete a folder. to='page': its apps take the folder's place (same as dissolve_folder).
+        to='library': its apps leave the Home Screen for the App Library."""
+        if to == "page":
+            return self.dissolve_folder(folder_id)
+        if to != "library":
+            raise LayoutError("to must be 'page' or 'library'")
+        folder = self.get(folder_id)
+        if folder.kind != "folder":
+            raise LayoutError(f"{folder_id} is not a folder")
+        library = self._target("library")
+        c, i = self.locate(folder_id)
+        c.pop(i)
+        library.extend(x for p in folder.children for x in p)
+        self.pins.pop(folder_id, None)
+        del self.nodes[folder_id]
 
     def create_folder(self, name: str, item_ids: list[str], target: str, index: int | None = None) -> str:
         if not item_ids:
@@ -482,6 +502,7 @@ class Layout:
         dest.insert(len(dest) if index is None else index, folder)
         for item in item_ids:
             self.move(item, fid)
+        self.refold(folder)  # more apps than one folder page holds: spread over several
         return fid
 
     def rename_folder(self, folder_id: str, name: str) -> None:

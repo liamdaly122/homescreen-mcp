@@ -76,6 +76,13 @@ def _usage_view(lay: Layout) -> dict[str, Any] | None:
             "now": usage.swipes(lay, opens), "top": usage.top_apps(lay, opens, 12)}
 
 
+def before_view() -> dict[str, Any]:
+    """The layout as it is on the device, for the side-by-side preview."""
+    lay = session().require().original()
+    return {"dock": [_item(n, lay) for n in lay.dock], "pages": [_page(p, lay) for p in lay.pages],
+            "library": None if lay.library is None else len(lay.library)}
+
+
 def view() -> dict[str, Any]:
     s = session()
     if s.layout is None:
@@ -88,6 +95,7 @@ def view() -> dict[str, Any]:
         "source": s.source.name,
         "device_id": s.device_id,
         "device": s.info,
+        "support": s.support(),
         "dock": [_item(n, lay) for n in lay.dock],
         "pages": [_page(p, lay) for p in lay.pages],
         "library": None if lay.library is None else [_item(n, lay) for n in lay.library],
@@ -116,6 +124,7 @@ def _ops() -> dict[str, Callable[..., Callable[[Layout], Any]]]:
         "create_folder": lambda name, ids, target, index=None: lambda lay: lay.create_folder(name, ids, target, index),
         "rename_folder": lambda id, name: lambda lay: lay.rename_folder(id, name),
         "dissolve_folder": lambda id: lambda lay: lay.dissolve_folder(id),
+        "delete_folder": lambda id, to="page": lambda lay: lay.delete_folder(id, to),
         "insert_page": lambda page: lambda lay: lay.insert_page(page),
         "move_page": lambda page, to: lambda lay: lay.move_page(page, to),
         "delete_page": lambda page: lambda lay: lay.delete_page(page),
@@ -163,6 +172,15 @@ async def get_state(request: Request) -> Response:
     return JSONResponse(view())
 
 
+async def get_before(request: Request) -> Response:
+    if (bad := _guard(request)):
+        return bad
+    try:
+        return JSONResponse(before_view())
+    except LayoutError as e:
+        return _err(e)
+
+
 async def post_op(request: Request) -> Response:
     if (bad := _guard(request)):
         return bad
@@ -185,8 +203,8 @@ async def post_op(request: Request) -> Response:
                     await s.load_device_usage()
             else:
                 await asyncio.to_thread(s.load_usage, int(args.get("days", 30)))
-        elif name == "optimize_usage":
-            if s.usage is None:  # the device's own reports first, then Screen Time on this Mac
+        elif name in ("optimize_usage", "total_efficiency"):
+            if s.usage is None or not s.usage.get("ok"):  # the device's own reports first, then Screen Time on this Mac
                 try:
                     async with _device_lock:
                         await s.load_device_usage()
@@ -197,13 +215,23 @@ async def post_op(request: Request) -> Response:
             if not s.usage.get("ok"):
                 raise LayoutError(s.usage.get("error", "no usage data"))
             opens = s.usage["opens"]
-            s.edit(lambda lay: usage.optimize(lay, opens, args.get("keep_first_page", False)))
+            if name == "optimize_usage":
+                s.edit(lambda lay: usage.optimize(lay, opens, args.get("keep_first_page", False)))
+            else:
+                s.edit(lambda lay: usage.total_efficiency(
+                    lay, opens, args.get("unused", "keep"), bool(args.get("fill_dock")),
+                    args.get("keep_first_page", False)))
+        elif name == "group_types":
+            async with _device_lock:
+                types = await s.app_types()
+            keep = args.get("keep_first_page", True)
+            s.edit(lambda lay: organize.into_folders(lay, organize.type_groups(lay, types, keep), keep, compact=True))
         elif name == "group_categories":
             lay = s.require()
             ids = [n.id for p in lay.pages for n in p if n.kind == "app"]
             cats = await asyncio.to_thread(organize.fetch_categories, ids, DATA / "categories.json")
             keep = args.get("keep_first_page", True)
-            s.edit(lambda lay: organize.into_folders(lay, organize.category_groups(lay, cats, keep), keep))
+            s.edit(lambda lay: organize.into_folders(lay, organize.category_groups(lay, cats, keep), keep, compact=True))
         else:
             factory = _ops().get(name)
             if factory is None:
@@ -327,6 +355,7 @@ async def get_icon(request: Request) -> Response:
 app = Starlette(routes=[
     Route("/", index),
     Route("/api/state", get_state),
+    Route("/api/before", get_before),
     Route("/api/op", post_op, methods=["POST"]),
     Route("/api/read", post_read, methods=["POST"]),
     Route("/api/apply", post_apply, methods=["POST"]),

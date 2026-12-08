@@ -73,12 +73,14 @@ def sort_folder_contents(lay: Layout) -> None:
 
 
 def into_folders(lay: Layout, groups: dict[str, list[str]], keep_first_page: bool = True,
-                 min_size: int = 2) -> dict[str, Any]:
+                 min_size: int = 2, compact: bool = False) -> dict[str, Any]:
     """groups: folder name -> app ids. Apps join an existing top-level folder of that name, or a
-    new one when at least min_size apps share it. Returns what happened."""
+    new one when at least min_size apps share it. compact: afterwards close the holes the filed
+    apps left, so the pages that were touched fill up in order. Returns what happened."""
     start = 1 if keep_first_page and lay.pages else 0
     allowed = {n.id for p in lay.pages[start:] for n in p if n.kind in ("app", "webclip")}
     existing = {n.name.lower(): n for p in lay.pages for n in p if n.kind == "folder"}
+    had = {n.name for n in existing.values()}
     filed: dict[str, list[str]] = {}
     for name, ids in groups.items():
         ids = [i for i in ids if i in allowed]
@@ -102,7 +104,11 @@ def into_folders(lay: Layout, groups: dict[str, list[str]], keep_first_page: boo
                 lay.move(i, f"{folder.id}:{len(folder.children)}")
         filed[folder.name] = [lay.nodes[i].name for i in ids]
     lay.pages = [p for p in lay.pages if p] or [[]]  # filing can empty a page
-    return {"filed": filed, "count": sum(len(v) for v in filed.values())}
+    # pages the device laid out itself (iPad widget pages) only stay valid in their own shape
+    if compact and filed and not any(sum(n.slots for n in p) > lay.page_slots for p in lay.pages[start:]):
+        pack(lay, _pages_from(lay, start), start)
+    return {"filed": filed, "count": sum(len(v) for v in filed.values()),
+            "new_folders": sorted(set(filed) - set(had)), "pages": len(lay.pages)}
 
 
 # ---- App Store categories (opt-in network lookup) ------------------------------------
@@ -139,6 +145,19 @@ def category_groups(lay: Layout, categories: dict[str, str], keep_first_page: bo
             if n.kind == "app" and categories.get(n.id):
                 groups.setdefault(categories[n.id], []).append(n.id)
     return groups
+
+
+def type_groups(lay: Layout, types: dict[str, str], keep_first_page: bool = True) -> dict[str, list[str]]:
+    """Loose apps by type ({type: [ids]}), in the order the types are listed in apptypes."""
+    from .apptypes import TYPES
+    start = 1 if keep_first_page and lay.pages else 0
+    groups: dict[str, list[str]] = {}
+    for p in lay.pages[start:]:
+        for n in p:
+            if n.kind == "app" and types.get(n.id):
+                groups.setdefault(types[n.id], []).append(n.id)
+    order = {t: i for i, t in enumerate(TYPES)}
+    return dict(sorted(groups.items(), key=lambda kv: order.get(kv[0], len(order))))
 
 
 def check(lay: Layout) -> None:

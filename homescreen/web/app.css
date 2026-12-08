@@ -230,6 +230,40 @@ main { flex: 1; display: flex; min-height: 0; }
 .spinner { width: 34px; height: 34px; border: 3px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* side-by-side preview */
+.modal-card.wide { width: min(1100px, 100%); max-height: 92vh; }
+.pv { display: grid; gap: 10px; margin: 4px 0 12px; overflow-x: auto; }
+.pv-row { display: grid; grid-template-columns: 84px max-content max-content; gap: 14px; align-items: start; justify-content: center; }
+.pv-head .pv-col { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+  text-align: center; background: none; padding: 0; min-height: 0; }
+.pv-label { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; }
+.pv-label span { color: var(--muted); font-size: 11px; }
+.pv-label span.add { color: var(--ok); } .pv-label span.gone { color: var(--danger); } .pv-label span.same { opacity: .7; }
+.pv-col { background: var(--phone); border-radius: 18px; padding: 10px; min-height: 60px; display: grid; }
+.pv-none { color: var(--muted); font-size: 12px; place-self: center; padding: 20px 30px; }
+.pv-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), 46px); grid-template-rows: repeat(var(--rows, 6), 54px);
+  grid-auto-rows: 54px; gap: 3px; }
+.pv-dock { display: flex; flex-wrap: wrap; gap: 3px; max-width: calc(var(--pv-w, 6) * 49px); min-width: 193px; }
+.pv-dock .pv-item { width: 46px; height: 54px; }
+.pv-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 2px; min-width: 0; }
+.pv-item .tile { width: 36px; height: 36px; border-radius: 9px; background: var(--tile); overflow: hidden; display: grid;
+  place-items: center; color: #fff; font-weight: 700; font-size: 14px; flex: none; }
+.pv-item .tile img { width: 100%; height: 100%; display: block; }
+.pv-item .name { font-size: 9px; max-width: 46px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-item.folder .tile { background: rgba(120,120,128,.28); grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 4px; place-items: stretch; }
+.pv-item.folder .tile .mini { border-radius: 2px; background: var(--tile); overflow: hidden; font-size: 0; }
+.pv-item.folder .tile .mini img { width: 100%; height: 100%; display: block; }
+.pv-item.moved .tile { outline: 2px solid var(--warn); outline-offset: 1px; }
+.pv-widget { border-radius: 12px; background: var(--panel); border: 1px solid var(--line); display: grid; place-items: center;
+  font-size: 10px; color: var(--muted); text-align: center; padding: 4px; overflow: hidden; }
+.pv-lib { text-align: center; }
+.pv-moves summary { cursor: pointer; color: var(--muted); margin: 0 0 8px; }
+.pv-moves .moves { max-height: 30vh; }
+#modal-body p.pv-warn { color: var(--fg); background: color-mix(in srgb, var(--warn) 18%, transparent); border-radius: 8px; padding: 8px 10px; }
+#modal-body label.opt { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 10px; }
+#modal-body label.opt input { width: auto; margin-top: 2px; }
+.drawer-foot { flex-wrap: wrap; }
+
 @media (max-width: 760px) {
   .bar.top { flex-wrap: wrap; }
   #search { width: 100%; order: 10; }

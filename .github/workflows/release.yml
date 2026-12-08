@@ -1,0 +1,48 @@
+# Builds Homescreen.app and its DMG on a Mac runner.
+#   Push a tag like v1.2.0  -> the DMG is attached to a GitHub Release for that tag.
+#   Run it by hand (Actions > release > Run workflow) -> the DMG is a downloadable build artifact.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    runs-on: macos-15   # Apple silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in pyproject.toml"
+            exit 1
+          fi
+      - name: Run the tests
+        run: |
+          python -m pip install -e '.[dev]'
+          python -m pytest -q tests
+      - name: Build the app and the DMG
+        env:
+          HOMESCREEN_BUILD_VENV: ${{ runner.temp }}/buildvenv
+        run: macapp/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Homescreen-dmg
+          path: build/Homescreen-*.dmg
+          if-no-files-found: error
+      - name: Publish the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/Homescreen-*.dmg \
+            --title "Homescreen ${GITHUB_REF_NAME#v}" --generate-notes

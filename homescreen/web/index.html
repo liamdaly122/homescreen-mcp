@@ -27,7 +27,9 @@
   <div class="menu-wrap">
     <button id="organize-btn" aria-haspopup="true">Organize ▾</button>
     <div class="menu" id="organize-menu" hidden>
-      <button data-op="optimize_usage">Optimize by app usage</button>
+      <button data-op="optimize_usage" title="Most-used apps onto the earliest pages. Your pages keep their shape.">Optimize: fewer swipes</button>
+      <button data-op="total_efficiency" title="Rebuild the pages around your usage: merges, removes and adds pages as needed.">Total Efficiency…</button>
+      <button data-op="group_types" title="Folders named Social, Games, Finance and so on, worked out on this Mac.">Group into folders by type</button>
       <button data-op="sort_color">Sort by color</button>
       <button data-op="sort_alpha">Sort A–Z</button>
       <button data-op="group_categories">Group by App Store category…</button>
@@ -89,13 +91,15 @@
   <div id="folder-pages" class="folder-pages"></div>
   <div class="drawer-foot">
     <button id="folder-add-page">Add folder page</button>
-    <button id="folder-dissolve" class="danger">Remove folder</button>
+    <button id="folder-dissolve" class="danger" title="Its apps go back onto the page">Remove folder</button>
+    <button id="folder-delete" class="danger" title="Its apps leave the Home Screen for the App Library">Delete with apps</button>
   </div>
 </aside>
 
 <footer class="bar bottom">
   <div id="summary" class="summary">No changes</div>
   <div class="spacer"></div>
+  <button id="compare" disabled title="Every page, before and after, side by side">Preview</button>
   <button id="review" class="primary" disabled>Review & Apply</button>
 </footer>
 

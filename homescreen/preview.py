@@ -1,4 +1,4 @@
-"""Static HTML preview of the draft next to the original, with real icons."""
+"""Static HTML preview: every page as it is on the device next to the draft, with real icons."""
 
 from __future__ import annotations
 
@@ -6,74 +6,101 @@ import base64
 import html
 from pathlib import Path
 
+from . import compat
 from .model import Layout, Node
 from .session import Session
 
 CSS = """
-:root{--bg:#f4f4f6;--fg:#1c1c1e;--card:#fff;--muted:#8e8e93;--line:#d1d1d6}
+:root{--bg:#f4f4f6;--fg:#1c1c1e;--card:#fff;--muted:#8e8e93;--line:#d1d1d6;--warn:#ff9f0a;--ok:#30d158;--bad:#ff3b30}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f2f2f7;--card:#1c1c1e;--muted:#8e8e93;--line:#38383a}}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px -apple-system,system-ui,sans-serif}
-h1{font-size:20px;margin:0 0 4px} .sub{color:var(--muted);margin-bottom:16px}
-.row{display:flex;gap:16px;overflow-x:auto;padding-bottom:12px}
-.phone{flex:0 0 auto;width:236px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:12px}
-.phone h3{margin:0 0 8px;font-size:12px;color:var(--muted);font-weight:600}
-.grid{display:grid;grid-template-columns:repeat(4,52px);grid-auto-rows:62px;gap:4px}
-.cell{display:flex;flex-direction:column;align-items:center;font-size:9px;text-align:center;overflow:hidden}
+body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font:14px -apple-system,system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 4px} .sub{color:var(--muted);margin-bottom:18px}
+table{border-collapse:separate;border-spacing:14px 12px;margin:0 auto}
+th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+td{vertical-align:top} td.label{padding-top:14px;min-width:80px}
+td.label b{display:block} td.label span{color:var(--muted);font-size:12px}
+td.label .add{color:var(--ok)} td.label .gone{color:var(--bad)}
+.phone{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:12px}
+.none{color:var(--muted);padding:30px;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(var(--cols),52px);grid-template-rows:repeat(var(--rows),62px);
+ grid-auto-rows:62px;gap:4px}
+.dock{display:flex;flex-wrap:wrap;gap:4px;max-width:calc(var(--cols) * 56px)}
+.cell{display:flex;flex-direction:column;align-items:center;font-size:9px;text-align:center;overflow:hidden;width:52px}
 .cell img,.ph{width:44px;height:44px;border-radius:10px;background:var(--line)}
 .cell span{width:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .folder .ph{display:grid;grid-template-columns:repeat(3,1fr);padding:4px;box-sizing:border-box;gap:2px}
-.folder .ph img{width:11px;height:11px;border-radius:3px}
-.w-small{grid-column:span 2;grid-row:span 2}.w-medium{grid-column:span 4;grid-row:span 2}
-.w-large{grid-column:span 4;grid-row:span 4}
+.folder .ph img,.folder .ph .ph{width:11px;height:11px;border-radius:3px}
 .widget{background:var(--line);border-radius:14px;display:flex;align-items:center;justify-content:center;
- font-size:10px;color:var(--muted);padding:4px;text-align:center}
-.moved img{outline:2px solid #ff9f0a;outline-offset:1px}
+ font-size:10px;color:var(--muted);padding:4px;text-align:center;overflow:hidden}
+.moved>img,.moved>.ph{outline:2px solid var(--warn);outline-offset:1px}
 """
 
 
 async def render(session: Session, out: Path, show_original: bool = True) -> Path:
     lay = session.require()
+    src = lay.original()
     cache: dict[str, str] = {}
-    moved = {k.rsplit("[", 1)[-1].rstrip("]") for k in lay.diff()["moves"]}
+    d = lay.diff()
+    moved = {k.rsplit("[", 1)[-1].rstrip("]") for k in d["moves"]}
+    device = compat.family(session.info.get("ProductType"))
 
-    async def img(node: Node, cls: str = "") -> str:
+    async def img(node: Node) -> str:
         if not node.bundle_id:
-            return f'<div class="ph {cls}"></div>'
+            return '<div class="ph"></div>'
         if node.bundle_id not in cache:
             png = await session.icon(node.bundle_id)
             cache[node.bundle_id] = (f'<img src="data:image/png;base64,{base64.b64encode(png).decode()}">'
                                      if png else '<div class="ph"></div>')
         return cache[node.bundle_id]
 
-    async def cell(node: Node, mark: bool) -> str:
+    async def cell(node: Node, mark: bool, pos: tuple[int, int, int, int] | None) -> str:
         name = html.escape(node.name)
+        at = (f' style="grid-row:{pos[0] + 1} / span {pos[3]};grid-column:{pos[1] + 1} / span {pos[2]}"'
+              if pos else "")
         if node.kind == "widget":
-            size = str(node.raw.get("gridSize", "small")).lower()
-            return f'<div class="widget w-{size}">{name}</div>'
+            return f'<div class="widget"{at}>{html.escape(lay.widget_label(node) or node.name)}</div>'
         if node.kind == "folder":
-            inner = "".join([await img(c) for p in node.children for c in p][:9])
-            return f'<div class="cell folder"><div class="ph">{inner}</div><span>{name}</span></div>'
+            kids = [c for p in node.children for c in p]
+            inner = "".join([await img(c) for c in kids[:9]])
+            cls = "cell folder moved" if mark and any(c.id in moved for c in kids) else "cell folder"
+            return f'<div class="{cls}"{at}><div class="ph">{inner}</div><span>{name}</span></div>'
         cls = "cell moved" if mark and node.id in moved else "cell"
-        return f'<div class="{cls}">{await img(node)}<span>{name}</span></div>'
+        return f'<div class="{cls}"{at}>{await img(node)}<span>{name}</span></div>'
 
-    async def phone(layout: Layout, title: str, mark: bool) -> str:
-        parts = []
-        sections = [("Dock", layout.dock)] + [(f"Page {i}", p) for i, p in enumerate(layout.pages, 1)]
-        if layout.library:
-            sections.append(("App Library only", layout.library))
-        for label, nodes in sections:
-            cells = "".join([await cell(n, mark) for n in nodes])
-            parts.append(f'<div class="phone"><h3>{title} · {label}</h3><div class="grid">{cells}</div></div>')
-        return f'<div class="row">{"".join(parts)}</div>'
+    async def page(layout: Layout, nodes: list[Node] | None, mark: bool, dock: bool = False) -> str:
+        if nodes is None:
+            return f'<div class="phone none">{"Page removed" if mark else "No such page yet"}</div>'
+        pos = {} if dock else layout.place(nodes)[0]
+        cells = "".join([await cell(n, mark, pos.get(n.id)) for n in nodes])
+        return f'<div class="phone"><div class="{"dock" if dock else "grid"}">{cells}</div></div>'
 
-    d = lay.diff()
-    body = [f"<h1>Home Screen draft</h1><div class='sub'>{d['items_moved']} items moved · "
-            f"{d['pages_before']} → {d['pages_after']} pages · {d['to_app_library']} to App Library · "
-            f"{'no problems' if not d['problems'] else html.escape('; '.join(d['problems']))}</div>",
-            "<h2>Draft</h2>", await phone(lay, "Draft", True)]
-    if show_original:
-        body += ["<h2>On the phone now</h2>", await phone(lay.original(), "Current", False)]
+    def changed(nodes: list[Node]) -> int:
+        return sum(1 for n in nodes if n.id in moved or any(c.id in moved for p in n.children for c in p))
+
+    rows = []
+
+    async def row(label: str, note: str, a: str, b: str) -> None:
+        cols = f"<td>{a}</td><td>{b}</td>" if show_original else f"<td>{b}</td>"
+        rows.append(f'<tr><td class="label"><b>{label}</b>{note}</td>{cols}</tr>')
+
+    await row("Dock", "", await page(src, src.dock, False, True), await page(lay, lay.dock, True, True))
+    for i in range(max(len(src.pages), len(lay.pages))):
+        a = src.pages[i] if i < len(src.pages) else None
+        b = lay.pages[i] if i < len(lay.pages) else None
+        note = ('<span class="add">new page</span>' if a is None else '<span class="gone">removed</span>' if b is None
+                else f"<span>{changed(b)} changed</span>" if changed(b) else "<span>no change</span>")
+        await row(f"Page {i + 1}", note, await page(src, a, False), await page(lay, b, True))
+
+    lib = ""
+    if lay.library is not None and src.library is not None and len(lay.library) != len(src.library):
+        lib = f" · App Library {len(src.library)} → {len(lay.library)}"
+    head = (f"<tr><th></th><th>On your {device} now</th><th>After you apply</th></tr>" if show_original
+            else "<tr><th></th><th>Draft</th></tr>")
+    body = (f"<h1>Home Screen: before and after</h1><div class='sub'>{d['items_moved']} items moved · "
+            f"{d['pages_before']} → {d['pages_after']} pages · {d['to_app_library']} to App Library{lib} · "
+            f"{'no problems' if not d['problems'] else html.escape('; '.join(d['problems']))}</div>"
+            f"<table style='--cols:{lay.grid.cols};--rows:{lay.grid.rows}'>{head}{''.join(rows)}</table>")
     out.write_text(f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' "
-                   f"content='width=device-width,initial-scale=1'><title>Home Screen Draft</title>"
-                   f"<style>{CSS}</style></head><body>{''.join(body)}</body></html>")
+                   f"content='width=device-width,initial-scale=1'><title>Home Screen: before and after</title>"
+                   f"<style>{CSS}</style></head><body>{body}</body></html>")
     return out

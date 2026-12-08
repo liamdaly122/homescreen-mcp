@@ -43,6 +43,25 @@ async def run(args: argparse.Namespace) -> int:
         if not _confirm(f"This writes backup {args.name} to the phone."):
             return 1
         _print(await s.restore(args.name))
+    elif args.cmd == "folder":
+        lay = s.require()
+        if args.action == "list":
+            pos = lay.positions()
+            _print([{"id": n.id, "name": n.name, "apps": sum(len(p) for p in n.children), "where": pos.get(n.id)}
+                    for n in lay.nodes.values() if n.kind == "folder" and n.id in pos])
+        elif args.action == "create":
+            fid = s.edit(lambda l: l.create_folder(args.name, args.apps, f"page:{args.page or max(len(l.pages), 1)}"))
+            print(f"created {fid}")
+        elif args.action == "rename":
+            s.edit(lambda l: l.rename_folder(args.id, args.name))
+            print(f"renamed {args.id} to {args.name}")
+        elif args.action == "delete":
+            s.edit(lambda l: l.delete_folder(args.id, "library" if args.to_library else "page"))
+            print(f"deleted {args.id}")
+        if args.action != "list":
+            print("Draft changed. Run `homescreen diff` to review it.")
+    elif args.cmd == "doctor":
+        return await doctor(s)
     elif args.cmd == "probe":
         # Dump the raw icon state in every format version, to learn what this iOS exposes
         # (e.g. whether App Library-only apps are marked somewhere).
@@ -68,19 +87,71 @@ async def run(args: argparse.Namespace) -> int:
     return 0
 
 
+async def doctor(s) -> int:
+    """Read-only check of how this device and iOS version work with Homescreen."""
+    from . import compat
+    from .model import Grid, Layout
+    info = await s.source.info()
+    version, model = info.get("ProductVersion"), info.get("ProductType")
+    sup = compat.support(version, model)
+    print(f"device   {info.get('DeviceName')} ({model or 'unknown model'}), {compat.os_name(model)} {version or 'unknown'}")
+    print(f"support  {sup['level']}" + (f": {sup['note']}" if sup["note"] else ""))
+    ok = True
+    if info.get("icon_metrics"):
+        g = Grid.from_metrics(info["icon_metrics"])
+        print(f"grid     {g.cols} x {g.rows}, dock {g.dock}, {g.folder} per folder page (from the device)")
+    else:
+        g = Grid()
+        print(f"grid     not reported ({info.get('icon_metrics_error', 'no icon metrics')}); assuming the iPhone "
+              "grid, 4 x 6. On an iPad, check page capacity yourself.")
+        ok = ok and compat.family(model) != "iPad"
+    try:
+        state, library = await s.source.read()
+    except Exception as e:
+        print(f"read     FAILED: {e}")
+        return 1
+    lay = Layout(state, library=library, grid=g)
+    same = lay.to_state() == state
+    c = lay.summary()["counts"]
+    print(f"read     ok: {c['pages']} pages, {c['apps']} apps, {c['folders']} folders, {c['widgets']} widgets")
+    print(f"library  {'not exposed by this interface' if library is None else str(len(library)) + ' apps only in the App Library'}")
+    print(f"model    {'round-trips unchanged' if same else 'DOES NOT round-trip: do not apply, and please report this'}")
+    problems = lay.validate()
+    print(f"checks   {'the layout as read passes every check' if not problems else problems}")
+    print(f"gaps     {'sent with each write' if compat.supports_gaps(version) else 'not sent (this version has none)'}")
+    ok = ok and same and not problems and sup["level"] != "unsupported"
+    print("\nNothing was written. " + ("This device looks fine to use." if ok else
+          "Something above needs a look before you apply a layout."))
+    return 0 if ok else 1
+
+
 def main() -> None:
-    p = argparse.ArgumentParser(prog="homescreen", description="iPhone Home Screen layouts over USB")
+    p = argparse.ArgumentParser(prog="homescreen", description="iPhone and iPad Home Screen layouts over USB")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("read", help="read the phone and start a fresh draft")
     sub.add_parser("show", help="print the draft")
     sub.add_parser("diff", help="what applying would change, plus the apply token")
-    sub.add_parser("preview", help="write an HTML preview")
+    sub.add_parser("preview", help="write an HTML preview: every page before and after, side by side")
     a = sub.add_parser("apply", help="write the draft to the phone")
     a.add_argument("token")
     sub.add_parser("backups", help="list backups")
     r = sub.add_parser("restore", help="write a backup to the phone")
     r.add_argument("name")
     sub.add_parser("probe", help="dump raw icon state in every format version (read-only)")
+    sub.add_parser("doctor", help="check this device and iOS version against Homescreen (read-only)")
+    f = sub.add_parser("folder", help="list, create, rename or delete folders in the draft")
+    fs = f.add_subparsers(dest="action", required=True)
+    fs.add_parser("list", help="folders in the draft, with their ids")
+    fc = fs.add_parser("create", help="make a folder from apps (bundle ids)")
+    fc.add_argument("name")
+    fc.add_argument("apps", nargs="+")
+    fc.add_argument("--page", type=int, help="page to put it on (default: the last page)")
+    fr = fs.add_parser("rename")
+    fr.add_argument("id")
+    fr.add_argument("name")
+    fd = fs.add_parser("delete", help="remove a folder; its apps stay on the page")
+    fd.add_argument("id")
+    fd.add_argument("--to-library", action="store_true", help="send its apps to the App Library instead")
     u = sub.add_parser("ui", help="open the Homescreen app in your browser")
     u.add_argument("--port", type=int, default=8765)
     u.add_argument("--no-browser", action="store_true")

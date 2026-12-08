@@ -383,3 +383,172 @@ def test_usage_from_memory_reports(tmp_path):
     assert o["com.g.resident"] < o["com.g.game"]                  # in memory every day: discounted
     assert set(r["background"]) == {"com.g.chat", "com.g.resident"}
     assert not from_memory_reports([], apps, set(apps))["ok"]
+
+
+# ---- 1.2: Total Efficiency, folders by type, folder deletion, device grid, iOS versions ----
+
+run = asyncio.run
+
+
+def _apps(prefix, n):
+    from fake_phone import app as mkapp
+    return [mkapp(f"com.t.{prefix}{i}", f"{prefix}{i}") for i in range(n)]
+
+
+def test_optimize_keeps_page_shape_and_widgets():
+    from homescreen import usage
+    from fake_phone import widget
+    a, b, c = _apps("a", 5), _apps("b", 3), _apps("c", 7)
+    lay = Layout([[], [widget("Weather", "medium"), *a], b, c], library=[])
+    opens = {f"com.t.c{i}": 100 - i for i in range(7)} | {"com.t.b0": 5}
+    before = [len(p) for p in lay.pages]
+    res = usage.optimize(lay, opens)
+    assert [len(p) for p in lay.pages] == before and res["pages"] == 3
+    assert lay.pages[0][0].kind == "widget"                       # the widget didn't move
+    assert [n.id for n in lay.pages[0][1:]] == [f"com.t.c{i}" for i in range(5)]
+    assert res["swipes_after"] < res["swipes_before"] and lay.validate() == []
+
+
+def test_total_efficiency_merges_removes_and_adds_pages():
+    from homescreen import usage
+    from fake_phone import widget
+    pages = [[widget("Weather", "large"), *_apps("a", 4)], _apps("b", 6), _apps("c", 5), _apps("d", 3), _apps("e", 2)]
+    lib = _apps("lib", 2)
+    opens = {f"com.t.{p}{i}": 50 - i for p in "bc" for i in range(4)}   # 8 apps used, 12 never
+    lay = Layout([_apps("dock", 2), *pages], library=lib)
+    res = usage.total_efficiency(lay, opens)
+    # merge: 20 apps on 5 half-empty pages become 8 + 12 on two (page 1 keeps its large widget)
+    assert (res["pages_before"], res["pages_after"]) == (5, 2) and lay.validate() == []
+    assert lay.pages[0][0].kind == "widget" and len(lay.pages[0]) == 9
+    assert {n.id for n in lay.pages[0][1:]} == set(opens)
+    assert res["swipes_after"] == 0 and res["to_app_library"] == []
+
+    # remove: unused apps go to the App Library, which takes a whole page with them
+    lay = Layout([_apps("dock", 2), *pages], library=lib)
+    with pytest.raises(LayoutError, match="not enough usage"):
+        usage.total_efficiency(lay, {"com.t.b0": 3}, unused="library")
+    res = usage.total_efficiency(lay, opens, unused="library", fill_dock=True)
+    assert res["pages_after"] == 1 and len(res["to_app_library"]) == 12 and len(lay.library) == 14
+    assert res["added_to_dock"] == 2 and len(lay.dock) == 4 and lay.validate() == []
+    assert [n.id for n in lay.dock[2:]] == ["com.t.b0", "com.t.c0"]
+
+    # add: a page that was over-full gets the extra page it needs
+    lay = Layout([[], _apps("x", 30)], library=[])
+    res = usage.total_efficiency(lay, {"com.t.x29": 9})
+    assert res["pages_after"] == 2 and lay.pages[0][0].id == "com.t.x29" and lay.validate() == []
+
+
+def test_total_efficiency_keeps_ipad_widget_pages_in_shape():
+    """An iPad widget page can hold more than the grid math says. It keeps its widgets in place
+    and its number of icons, even when unused apps are sent to the App Library."""
+    from homescreen import usage
+    from homescreen.model import Grid
+    from fake_phone import widget
+    grid = Grid(5, 6, 26, 16)
+    full = [widget("A", "large"), widget("B", "large"), *_apps("p", 6)]   # 16 + 16 + 6 > 30
+    state = [[], full, _apps("q", 10)]
+    opens = {f"com.t.q{i}": 20 - i for i in range(5)}
+    lay = Layout(state, library=[], grid=grid)
+    assert lay.validate() == []
+    usage.total_efficiency(lay, opens, unused="library")
+    assert [n.kind for n in lay.pages[0]] == ["widget", "widget"] + ["app"] * 6
+    assert [n.id for n in lay.pages[0][2:7]] == [f"com.t.q{i}" for i in range(5)]
+    assert lay.validate() == []
+
+
+def test_app_types_and_group_by_type(tmp_path):
+    from fake_phone import app as mkapp
+    from homescreen import apptypes, organize
+    c = apptypes.classify
+    assert c("com.x.y", "Whatever", "public.app-category.social-networking") == "Social"
+    assert c("com.x.y", "Whatever", "public.app-category.puzzle-games") == "Games"
+    assert c("com.apple.mobilesafari", "Safari") == "Utilities"            # well-known app
+    assert c("com.x.y", "Whatever", None, "Finance") == "Finance"          # cached App Store genre
+    assert c("com.acme.citybank", "CityBank") == "Finance"                 # words in the name
+    assert c("com.acme.zzz", "Paystub") is None and c("io.q.w", "Qwfp") is None
+
+    named = [("com.burbn.instagram", "Instagram"), ("com.reddit.Reddit", "Reddit"), ("com.acme.bank", "My Bank"),
+             ("com.acme.wallet", "Wallet Pro"), ("io.q.w", "Qwfp"), ("com.acme.chess", "Chess Club")]
+    many = [(f"com.g.game{i}", f"Game {i}") for i in range(11)]
+    state = [[], [mkapp("com.x.first", "Budget Bank")], [mkapp(b, n) for b, n in named], [mkapp(b, n) for b, n in many]]
+    path = tmp_path / "p.plist"
+    path.write_bytes(plistlib.dumps({"buttonBar": [], "iconLists": [[x["bundleIdentifier"] for x in p] for p in state[1:]],
+                                     "ignored": []}))
+    s = Session(FileSource(path), tmp_path / "data")
+    run(s.read())
+    for n in s.require().nodes.values():   # the dict format carries no names; give the fixture some
+        n.name = dict(named + many + [("com.x.first", "Budget Bank")])[n.id]
+    types = run(s.app_types())
+    assert types["com.burbn.instagram"] == "Social" and "io.q.w" not in types
+    res = s.edit(lambda lay: organize.into_folders(lay, organize.type_groups(lay, types), compact=True))
+    lay = s.require()
+    assert res["new_folders"] == ["Finance", "Games", "Social"]
+    folders = {n.name: n for p in lay.pages for n in p if n.kind == "folder"}
+    assert [len(p) for p in folders["Games"].children] == [9, 3]           # split over folder pages
+    assert [n.id for n in lay.pages[0]] == ["com.x.first"]                 # page 1 left alone
+    assert len(lay.pages) == 2 and lay.validate() == []                    # holes closed
+
+
+def test_delete_folder(dict_phone, tmp_path):
+    s = Session(FileSource(dict_phone[0]), tmp_path / "data")
+    run(s.read())
+    lay = s.require()
+    f = next(n for p in lay.pages for n in p if n.kind == "folder")
+    kids = [c.id for p in f.children for c in p]
+    lib = len(lay.library)
+    s.edit(lambda l: l.delete_folder(f.id, "library"))
+    lay = s.require()
+    assert f.id not in lay.nodes and len(lay.library) == lib + len(kids)
+    assert all(lay.positions()[k] == "App Library" for k in kids) and lay.validate() == []
+    s.undo()
+    f2 = next(n for p in s.require().pages for n in p if n.kind == "folder")
+    s.edit(lambda l: l.delete_folder(f2.id))                               # apps stay on the page
+    assert all(s.require().positions()[k].startswith("page") for k in kids)
+    with pytest.raises(LayoutError):
+        s.edit(lambda l: l.delete_folder(kids[0]))
+
+
+def test_gaps_are_written_on_the_device_grid():
+    from homescreen.device import to_root_archive
+    from homescreen.model import Grid
+    from fake_phone import app as mkapp
+    state = [[], [mkapp("com.a.one", "One")]]
+    meta = lambda grid: next(iter(to_root_archive(state, [], [{"com.a.one": 7}], grid)["listMetadata"].values()))
+    assert (meta(None)["fixedLocationsGridColumns"], meta(None)["fixedLocationsGridRows"]) == (4, 6)
+    ipad = meta(Grid(5, 6, 26, 16))
+    assert (ipad["fixedLocationsGridColumns"], ipad["fixedLocationsGridRows"]) == (5, 6)
+
+
+def test_ios_version_support(tmp_path):
+    from homescreen import compat
+    assert compat.support("27.0.1", "iPhone18,2")["level"] == "tested"
+    assert compat.support("18.5", "iPhone15,2")["level"] == "expected"
+    assert compat.support("26.6.2", "iPad14,8")["level"] == "tested"
+    assert compat.support("18.1", "iPad14,8")["note"].startswith("Homescreen is written for iPadOS 18")
+    assert compat.support("17.6", "iPhone14,2")["level"] == "unsupported"
+    assert compat.support(None)["level"] == "unknown"
+    assert compat.supports_gaps("18.0") and compat.supports_gaps(None) and not compat.supports_gaps("17.7")
+
+    # a device older than iOS 18 never gets gap data
+    class Old(FileSource):
+        async def info(self):
+            return {**await super().info(), "ProductVersion": "17.6", "ProductType": "iPhone14,2"}
+    path = tmp_path / "p.plist"
+    path.write_bytes(plistlib.dumps({"buttonBar": [], "iconLists": [["com.a.one", "com.a.two"]], "ignored": []}))
+    s = Session(Old(path), tmp_path / "data")
+    assert run(s.read())["support"]["level"] == "unsupported"
+    s.edit(lambda l: l.pin("com.a.one", 1, 9))
+    assert s._pins_to_write(s.require()) is None
+    s.info["ProductVersion"] = "18.2"
+    assert s._pins_to_write(s.require()) == [{"com.a.one": 9}]
+
+
+def test_side_by_side_preview(dict_phone, tmp_path, monkeypatch):
+    from homescreen import preview
+    s = Session(FileSource(dict_phone[0]), tmp_path / "data")
+    run(s.read())
+    pages = len(s.require().pages)
+    s.edit(lambda l: l.delete_page(pages))
+    html = run(preview.render(s, tmp_path / "p.html")).read_text()
+    assert "On your iPhone now" in html and "After you apply" in html
+    assert html.count('<td class="label">') == pages + 1 and "removed" in html   # dock + every page
