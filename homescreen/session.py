@@ -179,7 +179,7 @@ class Session:
         return self.dir / "settings.json"
 
     def settings(self) -> dict[str, Any]:
-        return {"auto_update_check": False, **self._json_file(self.settings_path, {})}
+        return {"auto_update_check": False, "tour_done": False, **self._json_file(self.settings_path, {})}
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
         s = self.settings()

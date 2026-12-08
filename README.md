@@ -28,6 +28,7 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 - **Saved layouts.** Keep the draft under a name, such as Work or Weekend, and load it back later. Apps removed since are skipped and apps installed since go to the App Library. Loading shows before and after first.
 - **Usage on every icon.** Once usage has been read, each app and folder shows how much it is used (opens from Screen Time, or days seen from the device). The usage panel also counts folder taps: the extra tap each time you open a folder to reach an app.
 - **Update check.** *?* › *Check for updates* tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
+- **A guided tour on first run.** It asks what you want to do (fewer swipes, tidy folders, arrange by hand, several layouts) and walks only those parts of the editor, with a few steps you try yourself. Open it again from *?* › *Take the tour*.
 - **Other one-click sorts:** by color, A–Z, and A–Z inside folders.
 - **Undo/redo** for every change, multi-select, search, and swap (⌥-drop).
 - **Safe apply:**
@@ -115,6 +116,7 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Saved layouts | Not in upstream | **Save, load and delete named layouts** in the editor, over MCP and with `homescreen layouts` |
 | Usage in the editor | A side panel | Also a **number on each icon** |
 | Updates | Not in upstream | An **update check** against this fork's GitHub releases, off unless you ask |
+| First run | Help list only | A **guided tour** shaped by what you say you want to do |
 | iPad and other grids | Grid read from the device | Gaps are now written on the device's own grid (they were always written as 4×6), exact placement through MCP uses the device's rows and columns, and both optimizers keep iPad widget pages in the shape iPadOS gave them |
 | iOS versions | Tested versions listed | A stated floor of **iOS 18**, a per-version support level shown before applying, no gap data sent to versions without gaps, and `homescreen doctor` |
 | Mac app | Built by hand | **Built and attached to a GitHub Release automatically** when a version tag is pushed |
@@ -186,12 +188,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.3.0
+git tag v1.3.1
 ```
 ```bash
-git push origin v1.3.0
+git push origin v1.3.1
 ```
-The workflow runs the tests, builds `Homescreen-1.3.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.3.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.3.1.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.3.1` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

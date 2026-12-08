@@ -710,7 +710,9 @@ def test_app_endpoints_for_layouts_settings_and_protection(dict_phone, tmp_path,
     h = {"X-Token": ui.TOKEN}
     op = lambda op_, **args: c.post("/api/op", json={"op": op_, "args": args}, headers=h)
     v = c.post("/api/read", json={}, headers=h).json()
-    assert v["settings"] == {"auto_update_check": False} and v["version"]      # update checks are off by default
+    assert v["settings"] == {"auto_update_check": False, "tour_done": False} and v["version"]   # update checks are off by default
+    assert op("set_setting", key="tour_goals", value=["tidy", "nonsense", "swipes"]).json()["settings"]["tour_goals"] == ["swipes", "tidy"]
+    assert op("set_setting", key="tour_done", value=1).json()["settings"]["tour_done"] is True
     assert op("save_layout", name="Mine").json()["saved_layouts"] == 1
     assert c.get("/api/layouts").json()["layouts"][0]["name"] == "Mine"
     first = v["pages"][0][-1]["id"]

@@ -174,7 +174,8 @@ async def index(request: Request) -> Response:
         return bad
     stamp = str(int(max(f.stat().st_mtime for f in WEB.iterdir())))  # fresh assets after an update
     html = ((WEB / "index.html").read_text().replace("__TOKEN__", TOKEN)
-            .replace("/static/app.css", f"/static/app.css?v={stamp}").replace("/static/app.js", f"/static/app.js?v={stamp}"))
+            .replace("/static/app.css", f"/static/app.css?v={stamp}").replace("/static/app.js", f"/static/app.js?v={stamp}")
+            .replace("/static/tour.js", f"/static/tour.js?v={stamp}"))
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
@@ -335,9 +336,13 @@ async def post_op(request: Request) -> Response:
         elif name == "clear_protected":
             s.protect(s.protected(), False)
         elif name == "set_setting":
-            if args.get("key") not in ("auto_update_check",):
+            key, value = args.get("key"), args.get("value")
+            if key in ("auto_update_check", "tour_done"):
+                s.set_setting(key, bool(value))
+            elif key == "tour_goals":   # what the person said they want from the app, for the tour
+                s.set_setting(key, [g for g in ("swipes", "tidy", "hand", "layouts") if g in (value or [])])
+            else:
                 raise LayoutError("unknown setting")
-            s.set_setting(args["key"], bool(args.get("value")))
         elif name == "group_types":
             async with _device_lock:
                 types = await s.app_types()

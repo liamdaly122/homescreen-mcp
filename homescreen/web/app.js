@@ -1384,6 +1384,7 @@ $("#help").onclick = () => {
     ["⌘Z / ⇧⌘Z", "undo / redo, as far back as you like"],
     ["⌘F", "search; matches are outlined, the rest dim"],
     ["App usage", "from the device's memory reports or Screen Time, and Organize › Optimize"],
+    ["Take the tour", "a short guided walk through the editor, shaped by what you want to do"],
     ["Review & Apply", "backs up the device's layout, writes yours, then reads it back to check"],
   ];
   const body = el("div");
@@ -1401,7 +1402,9 @@ $("#help").onclick = () => {
   ac.onchange = () => op("set_setting", { key: "auto_update_check", value: ac.checked }, true);
   auto.append(ac, document.createTextNode(" Check when the app opens"));
   auto.title = "Off unless you tick it. A check only asks GitHub for the newest version number; nothing about you or your device is sent.";
-  about.append(el("span", null, `Version ${(V && V.version) || "?"}`), check, auto);
+  const tour = el("button", null, "Take the tour");
+  tour.onclick = () => { $("#modal-actions button").click(); window.Tour.welcome(); };
+  about.append(tour, el("span", null, `Version ${(V && V.version) || "?"}`), check, auto);
   body.appendChild(about);
   modal({ title: "How Homescreen works", body, actions: [{ label: "Got it", primary: true, value: () => null }] });
 };
@@ -1475,4 +1478,7 @@ window.addEventListener("beforeunload", (e) => {
 });
 
 api("/api/state").then(setView).catch((e) => { toast(e.message, "error"); setView({ loaded: false }); }).then(loadDevices)
-  .then(() => { if (V && V.settings && V.settings.auto_update_check) checkForUpdate(true); });
+  .then(() => {
+    if (V && V.settings && V.settings.auto_update_check) checkForUpdate(true);
+    if (V && V.settings && !V.settings.tour_done && window.Tour) window.Tour.welcome();   // first run
+  });
