@@ -147,7 +147,7 @@ def from_memory_reports(files: list[Path], apps: dict[str, dict[str, Any]], know
             background.append(b)
         opens[b] = max(1, score)
     return {"ok": True, "source": "device", "days": n, "reports": used_files, "opens": opens,
-            "background": sorted(background)}
+            "days_seen": {b: len(d) for b, d in days.items()}, "background": sorted(background)}
 
 
 # ---- swipes -----------------------------------------------------------------------------
@@ -179,6 +179,21 @@ def _leaves(n: Node) -> list[Node]:
 def swipes(lay: Layout, opens: dict[str, int]) -> int:
     cost = _app_positions(lay)
     return sum(opens.get(b, 0) * c for b, c in cost.items())
+
+
+def folder_taps(lay: Layout, opens: dict[str, int]) -> int:
+    """Extra taps spent opening folders: one for every open of an app that sits in a folder."""
+    return sum(opens.get(c.bundle_id or c.id, 0)
+               for n in [*lay.dock, *(x for p in lay.pages for x in p)] if n.kind == "folder" for c in _leaves(n))
+
+
+def measure(u: dict[str, Any]) -> tuple[dict[str, int], str]:
+    """What "how much is this app used" can honestly be counted in, per usage source: opens
+    (Screen Time), or days the app was seen in memory (the device's own reports, whose scores
+    are only good for ranking). Returns ({bundle id: count}, unit)."""
+    if u.get("source") == "device" and u.get("days_seen") is not None:
+        return u["days_seen"], "days"
+    return u.get("opens", {}), "opens"
 
 
 def top_apps(lay: Layout, opens: dict[str, int], n: int = 25) -> list[dict[str, Any]]:
@@ -267,9 +282,11 @@ def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False) 
 
 
 def _idle(lay: Layout, pages: list[list[Node]], ranked: list[Node], opens: dict[str, int],
-          keep: set[str] | None = None) -> list[Node]:
-    """The items in ranked (best first) that were never opened and may leave the Home Screen.
+          keep: set[str] | None = None, threshold: int = 0, counts: dict[str, int] | None = None) -> list[Node]:
+    """The items in ranked (best first) that are used so little they may leave the Home Screen:
+    their count (opens, or `counts` when given) is at most `threshold`; 0 means never used.
     keep: ids that stay whatever their usage (for a folder, its own id or any app in it)."""
+    counts = opens if counts is None else counts
     known = {x.bundle_id for x in lay.nodes.values() if x.bundle_id}
     if sum(1 for b, c in opens.items() if c > 0 and b in known) < MIN_USED_APPS:
         raise LayoutError("not enough usage data to tell which apps are unused; "
@@ -283,21 +300,51 @@ def _idle(lay: Layout, pages: list[list[Node]], ranked: list[Node], opens: dict[
         need += max(cap, 0)
         if _as_laid_out(lay, page):
             last = need
-    return [x for x in ranked[last:] if x.kind in ("app", "webclip", "folder") and _score(x, opens) == 0
-            and x.id not in keep and not any(c.id in keep for c in _leaves(x))]
+    return [x for x in ranked[last:] if x.kind in ("app", "webclip", "folder")
+            and all(counts.get(c.bundle_id or c.id, 0) <= threshold for c in _leaves(x))
+            and x.id not in keep and not any(c.id in keep or c.bundle_id in keep for c in _leaves(x))]
 
 
-def unused_items(lay: Layout, opens: dict[str, int], keep_first_page: bool = False) -> list[Node]:
+def unused_items(lay: Layout, opens: dict[str, int], keep_first_page: bool = False, threshold: int = 0,
+                 counts: dict[str, int] | None = None, keep: list[str] | None = None) -> list[Node]:
     """What Total Efficiency would send to the App Library with unused='library': top-level apps
-    and folders with no recorded use. Changes nothing."""
+    and folders used at most `threshold` times (0 = never). Changes nothing."""
     start = 1 if keep_first_page and lay.pages else 0
     pages = lay.pages[start:]
     ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
-    return _idle(lay, pages, ranked, opens)
+    return _idle(lay, pages, ranked, opens, set(keep or []), threshold, counts)
+
+
+def free_top_apps(lay: Layout, opens: dict[str, int], start: int = 0) -> list[str]:
+    """Take the most-opened apps out of their folders, so reaching them doesn't cost a tap.
+    An app comes out when it ranks among the apps that fit on the first page being arranged.
+    A folder left with one app is removed. Returns the names of the apps taken out."""
+    pages = lay.pages[start:]
+    if not pages:
+        return []
+    room = max(lay.page_slots - sum(x.slots for x in pages[0] if x.kind == "widget"), 0)
+    apps = [(opens.get(c.bundle_id or c.id, 0), c, n) for p in pages for n in p for c in _leaves(n)
+            if c.kind in ("app", "webclip")]
+    top = sorted((a for a in apps if a[0] > 0), key=lambda a: -a[0])[:room]
+    out: list[str] = []
+    for _, app, holder in top:
+        if holder.kind != "folder":
+            continue
+        where, i = lay.locate(holder.id)
+        lay.move(app.id, f"page:{start + next(k for k, p in enumerate(pages) if p is where) + 1}", i)
+        out.append(app.name)
+    for n in [x for p in pages for x in p if x.kind == "folder"]:
+        left = _leaves(n)
+        if len(left) <= 1:
+            lay.dissolve_folder(n.id)
+        else:
+            lay.refold(n, left)
+    return out
 
 
 def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", fill_dock: bool = False,
-                     keep_first_page: bool = False, keep: list[str] | None = None) -> dict[str, Any]:
+                     keep_first_page: bool = False, keep: list[str] | None = None, threshold: int = 0,
+                     counts: dict[str, int] | None = None, free_folders: bool = False) -> dict[str, Any]:
     """Rebuild the pages for the fewest swipes. The most-opened apps and folders fill page 1,
     then page 2, and so on, so half-empty pages merge and pages that empty out are removed; a
     page is added only when the icons don't fit. Widgets stay on their pages.
@@ -307,14 +354,18 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
       "library"  they leave the Home Screen for the App Library, which removes whole pages
     fill_dock: put the most-opened apps into free dock spots (nothing leaves the dock).
     keep: ids of unused apps or folders that stay on the Home Screen anyway.
+    threshold: an app counts as unused when it was used at most this many times (0 = never).
+    counts: what threshold is measured in, {bundle id: n}; defaults to opens (see measure()).
+    free_folders: take the most-opened apps out of their folders, saving the tap to open one.
     """
     if unused not in ("keep", "library"):
         raise LayoutError("unused must be 'keep' or 'library'")
     if unused == "library" and lay.library is None:
         raise LayoutError("this device interface doesn't expose the App Library, so unused apps can't go there")
-    before, pages_before = swipes(lay, opens), len(lay.pages)
-    _sort_folders(lay, opens)
+    before, pages_before, taps_before = swipes(lay, opens), len(lay.pages), folder_taps(lay, opens)
     start = 1 if keep_first_page and lay.pages else 0
+    freed = free_top_apps(lay, opens, start) if free_folders else []
+    _sort_folders(lay, opens)
     lay.unpin_pages(start)
     pages = lay.pages[start:]
     ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
@@ -330,7 +381,7 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
 
     to_library: list[Node] = []
     if unused == "library":
-        idle = _idle(lay, pages, ranked, opens, set(keep or []))
+        idle = _idle(lay, pages, ranked, opens, set(keep or []), threshold, counts)
         for n in idle:
             ranked.remove(n)
             to_library.extend(_leaves(n))
@@ -344,4 +395,6 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
     lay.tidy_pins()
     return {"swipes_before": before, "swipes_after": swipes(lay, opens),
             "pages_before": pages_before, "pages_after": len(lay.pages),
-            "to_app_library": [n.name for n in to_library], "added_to_dock": docked}
+            "folder_taps_before": taps_before, "folder_taps_after": folder_taps(lay, opens),
+            "to_app_library": [n.name for n in to_library], "added_to_dock": docked,
+            "taken_out_of_folders": freed}

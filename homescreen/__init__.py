@@ -1,0 +1,3 @@
+"""Homescreen: arrange an iPhone or iPad Home Screen from a Mac."""
+
+__version__ = "1.3.0"  # keep in step with pyproject.toml (a test checks it)

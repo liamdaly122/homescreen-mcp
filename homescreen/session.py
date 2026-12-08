@@ -166,13 +166,180 @@ class Session:
         """Gaps exist from iOS 18; older versions get none."""
         return pins_by_page(lay) if compat.supports_gaps(self.info.get("ProductVersion")) else None
 
+    # ---- settings kept between launches ----------------------------------------------
+
+    def _json_file(self, path: Path, default: Any) -> Any:
+        try:
+            return json.loads(path.read_text()) if path.exists() else default
+        except ValueError:
+            return default
+
+    @property
+    def settings_path(self) -> Path:
+        return self.dir / "settings.json"
+
+    def settings(self) -> dict[str, Any]:
+        return {"auto_update_check": False, **self._json_file(self.settings_path, {})}
+
+    def set_setting(self, key: str, value: Any) -> dict[str, Any]:
+        s = self.settings()
+        s[key] = value
+        self.settings_path.write_text(json.dumps(s, indent=1, sort_keys=True))
+        return s
+
+    # Apps the person said to always keep on the Home Screen, whatever their usage. Per device.
+
+    @property
+    def _protected_path(self) -> Path:
+        return self._dev_dir("prefs") / "always-keep.json"
+
+    def protected(self) -> list[str]:
+        return sorted(set(self._json_file(self._protected_path, [])))
+
+    def protect(self, ids: list[str], on: bool = True) -> list[str]:
+        now = set(self.protected())
+        now = now | set(ids) if on else now - set(ids)
+        self._protected_path.write_text(json.dumps(sorted(now), indent=1))
+        return sorted(now)
+
+    # ---- saved layouts ---------------------------------------------------------------
+    # A named copy of the draft, kept per device. Loading one arranges the current draft like
+    # it: apps removed since are skipped, apps installed since go to the App Library (or the
+    # last page when the device has none), and nothing is written until apply.
+
+    def _layout_file(self, name: str) -> Path:
+        name = name.strip()
+        if not name:
+            raise LayoutError("give the layout a name")
+        return self._dev_dir("layouts") / f"{_safe(name)}.plist"
+
+    def saved_layouts(self) -> list[dict[str, Any]]:
+        out = []
+        for f in sorted(self._dev_dir("layouts").glob("*.plist")):
+            try:
+                blob = plistlib.loads(f.read_bytes())
+            except Exception:
+                continue
+            out.append({"name": blob.get("name", f.stem), "saved": blob.get("saved", ""),
+                        "pages": len(blob["state"]) - 1,
+                        "apps": sum(1 for n in Layout(blob["state"], library=blob.get("library")).nodes.values()
+                                    if n.kind in ("app", "webclip")) - len(blob.get("library") or [])})
+        return out
+
+    def save_layout(self, name: str) -> dict[str, Any]:
+        lay = self.require()
+        if lay.bank:
+            raise LayoutError("empty the App Bank first: a saved layout has to place every item")
+        mem = {memory_key(n): lay.pins[n.id] for p in lay.pages for n in p if n.id in lay.pins and memory_key(n)}
+        blob: dict[str, Any] = {"name": name.strip(), "saved": dt.datetime.now().isoformat(timespec="minutes"),
+                                "state": lay.to_state(), "pins": mem}
+        if lay.library is not None:
+            blob["library"] = lay.to_library()
+        self._layout_file(name).write_bytes(plistlib.dumps(blob, fmt=plistlib.FMT_BINARY))
+        return {"name": blob["name"], "pages": len(lay.pages)}
+
+    def delete_layout(self, name: str) -> None:
+        f = self._layout_file(name)
+        if not f.exists():
+            raise LayoutError(f"no saved layout named {name!r}")
+        f.unlink()
+
+    def load_layout(self, name: str) -> dict[str, Any]:
+        """Arrange the draft like a saved layout, as one undoable step."""
+        lay = self.require()
+        f = self._layout_file(name)
+        if not f.exists():
+            raise LayoutError(f"no saved layout named {name!r}")
+        blob = plistlib.loads(f.read_bytes())
+        if lay.bank:
+            raise LayoutError("empty the App Bank first")
+        saved = Layout(blob["state"], library=blob.get("library"), grid=self.grid)
+        # what exists now: every app, web clip and widget in the draft, with its current data
+        here = {n.id: n for n in lay.nodes.values() if n.kind in ("app", "webclip", "widget", "other")}
+        used: set[str] = set()
+        gone: list[str] = []
+
+        def keep(nodes: list[Node], in_folder: bool = False) -> list[Any]:
+            out = []
+            for n in nodes:
+                if n.kind == "folder":
+                    pages = [keep(p, True) for p in n.children]
+                    items = [x for p in pages for x in p]
+                    if items:
+                        k = self.grid.folder
+                        out.append({**{a: b for a, b in n.raw.items() if a != "iconLists"}, "displayName": n.name,
+                                    "iconLists": [items[i:i + k] for i in range(0, len(items), k)]})
+                elif n.id in here and n.id not in used:
+                    used.add(n.id)
+                    out.append(Layout._unwrap(here[n.id]))
+                elif n.kind in ("app", "webclip"):
+                    gone.append(n.name)
+            return out
+
+        state = [keep(saved.dock)] + [keep(p) for p in saved.pages]
+        state = [state[0]] + [p for p in state[1:] if p]
+        library = None if lay.library is None else keep(saved.library or [])
+        new = [n for i, n in here.items() if i not in used]
+        extra_apps = [n for n in new if n.kind in ("app", "webclip")]
+        extra_other = [n for n in new if n.kind not in ("app", "webclip")]
+        if library is not None:
+            library += [Layout._unwrap(n) for n in extra_apps]
+            extra_apps = []
+        before = self._snap()
+        try:
+            self.layout = Layout(state if len(state) > 1 else state + [[]], source=lay.source, library=library,
+                                 source_library=lay.source_library, source_pins=lay.source_pins, grid=lay.grid)
+            now = self.layout
+            tail: list[Node] | None = None          # not in the saved layout: new pages at the end
+            for n in extra_other + extra_apps:
+                node = now._wrap(Layout._unwrap(n), "new")
+                if tail is None or sum(x.slots for x in tail) + node.slots > now.page_slots:
+                    tail = []
+                    now.pages.append(tail)
+                tail.append(node)
+            now.pages = [p for p in now.pages if p] or [[]]
+            node_pins(now, {k: int(v) for k, v in (blob.get("pins") or {}).items()}, by_memory=True)
+            problems = now.validate()
+        except Exception:
+            self._load_snap(before)
+            raise
+        self._undo.append(before)
+        del self._undo[:-MAX_UNDO]
+        self._redo.clear()
+        self._save_draft()
+        return {"name": blob.get("name", name), "pages": len(now.pages), "no_longer_installed": sorted(set(gone)),
+                "new_since_saved": sorted(n.name for n in new), "problems": problems}
+
     # ---- app types ----------------------------------------------------------------
+
+    @property
+    def _type_memory_path(self) -> Path:
+        return self.dir / "type-corrections.json"
+
+    def type_memory(self) -> dict[str, dict[str, str]]:
+        """Corrections made in the folder editor: {"apps": {bundle id: folder name, "" = leave
+        loose}, "names": {type: the name this person gave that folder}}."""
+        m = self._json_file(self._type_memory_path, {})
+        return {"apps": dict(m.get("apps") or {}), "names": dict(m.get("names") or {})}
+
+    def remember_types(self, apps: dict[str, str] | None = None, names: dict[str, str] | None = None,
+                       forget: bool = False) -> dict[str, dict[str, str]]:
+        m = {"apps": {}, "names": {}} if forget else self.type_memory()
+        m["apps"].update({str(k): str(v) for k, v in (apps or {}).items()})
+        for k, v in (names or {}).items():
+            if str(v).strip() and str(v).strip() != k:
+                m["names"][str(k)] = str(v).strip()
+            else:
+                m["names"].pop(str(k), None)
+        self._type_memory_path.write_text(json.dumps(m, indent=1, sort_keys=True))
+        return m
 
     async def app_types(self, genres: dict[str, str] | None = None) -> dict[str, str]:
         """A type (Social, Games, Finance, ...) for every app in the draft, worked out on this
         Mac: the category each app declares (read from the device), a built-in table of
         well-known apps, any App Store genres already cached, then its name. Apps that fit no
-        type are left out. genres: App Store genres to use as well (see organize.fetch_categories)."""
+        type are left out. genres: App Store genres to use as well (see organize.fetch_categories).
+        Corrections the person made in the folder editor come first."""
         lay = self.require()
         if self._installed is None and hasattr(self.source, "installed_apps"):
             try:
@@ -182,14 +349,19 @@ class Session:
         cache = self.dir / "categories.json"
         cached = json.loads(cache.read_text()) if cache.exists() else {}
         cached.update(genres or {})
+        memory = self.type_memory()
         out: dict[str, str] = {}
         for n in lay.nodes.values():
             if n.kind != "app" or not n.bundle_id:
                 continue
+            if n.bundle_id in memory["apps"]:
+                if memory["apps"][n.bundle_id]:
+                    out[n.id] = memory["apps"][n.bundle_id]
+                continue
             declared = ((self._installed or {}).get(n.bundle_id) or {}).get("LSApplicationCategoryType")
             t = apptypes.classify(n.bundle_id, n.name, declared, cached.get(n.bundle_id))
             if t:
-                out[n.id] = t
+                out[n.id] = memory["names"].get(t, t)
         return out
 
     # ---- persistence ------------------------------------------------------------

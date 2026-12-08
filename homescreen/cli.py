@@ -60,6 +60,24 @@ async def run(args: argparse.Namespace) -> int:
             print(f"deleted {args.id}")
         if args.action != "list":
             print("Draft changed. Run `homescreen diff` to review it.")
+    elif args.cmd == "layouts":
+        if args.action == "list":
+            _print(s.saved_layouts())
+        elif args.action == "save":
+            _print(s.save_layout(args.name))
+        elif args.action == "load":
+            _print(s.load_layout(args.name))
+            print("Draft changed. Run `homescreen diff` to review it.")
+        elif args.action == "delete":
+            s.delete_layout(args.name)
+            print(f"deleted {args.name}")
+    elif args.cmd == "version":
+        from . import __version__, updates
+        print(f"homescreen {__version__}")
+        if args.check:
+            u = updates.check()
+            print(u.get("error") or (f"version {u['latest']} is available: {u['url']}" if u["newer"]
+                                     else "you have the latest version"))
     elif args.cmd == "doctor":
         return await doctor(s)
     elif args.cmd == "probe":
@@ -139,6 +157,13 @@ def main() -> None:
     r.add_argument("name")
     sub.add_parser("probe", help="dump raw icon state in every format version (read-only)")
     sub.add_parser("doctor", help="check this device and iOS version against Homescreen (read-only)")
+    v = sub.add_parser("version", help="print the version")
+    v.add_argument("--check", action="store_true", help="also ask GitHub whether a newer release exists")
+    ly = sub.add_parser("layouts", help="save the draft under a name, or load a saved layout into the draft")
+    ls = ly.add_subparsers(dest="action", required=True)
+    ls.add_parser("list")
+    for act in ("save", "load", "delete"):
+        ls.add_parser(act).add_argument("name")
     f = sub.add_parser("folder", help="list, create, rename or delete folders in the draft")
     fs = f.add_subparsers(dest="action", required=True)
     fs.add_parser("list", help="folders in the draft, with their ids")

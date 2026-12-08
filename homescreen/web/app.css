@@ -317,3 +317,29 @@ main { flex: 1; display: flex; min-height: 0; }
   .page { width: 100%; }
   .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* 1.3: usage badges, saved layouts, update notice */
+.ubadge { position: absolute; top: 0; left: 4px; min-width: 16px; padding: 0 4px; border-radius: 8px; font-size: 10px;
+  line-height: 15px; text-align: center; font-weight: 600; background: var(--tile); color: var(--muted);
+  border: 1px solid var(--line); pointer-events: auto; }
+.ubadge.hot { background: var(--accent); color: #fff; border-color: transparent; }
+.ubadge.none { opacity: .55; font-weight: 400; }
+.usage .badges-toggle { display: block; margin: 6px 0 8px; font-size: 12px; color: var(--muted); }
+.usage .taps { margin-top: 8px; }
+#modal-body label.opt.sub { margin-left: 24px; align-items: center; flex-wrap: wrap; }
+#modal-body label.opt.sub select { width: auto; }
+#modal-body p.sub { margin-left: 24px; }
+#modal-body label.opt.always, #modal-body label.opt.ge-remember { margin-top: 12px; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.lay-new { display: flex; gap: 8px; margin: 0 0 12px; }
+.lay-new input { flex: 1; }
+.lay-list { border: 1px solid var(--line); border-radius: 10px; max-height: 300px; overflow: auto; }
+.lay-list > .note { margin: 12px; }
+.lay-row { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.lay-row:last-child { border-bottom: 0; }
+.lay-info { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.lay-info span { color: var(--muted); font-size: 11px; }
+.about { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding-top: 12px;
+  border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+#modal-body .about input { width: auto; }
+.update-pill { background: var(--accent); color: #fff; border-color: transparent; }

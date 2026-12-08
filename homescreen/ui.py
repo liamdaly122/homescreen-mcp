@@ -19,7 +19,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import organize, usage
+from . import __version__, organize, updates, usage
 from . import config
 from .config import DATA, session
 from .model import Layout, LayoutError, Node, widget_apps
@@ -70,10 +70,17 @@ def _usage_view(lay: Layout) -> dict[str, Any] | None:
     if not u.get("ok"):
         return {"ok": False, "error": u.get("error")}
     opens = u["opens"]
+    counts, unit = usage.measure(u)
+    src = lay.original()
     return {"ok": True, "days": u["days"], "source": u.get("source", "mac"), "reports": u.get("reports"),
             "background": [lay.nodes[b].name for b in u.get("background", []) if b in lay.nodes],
-            "original": usage.swipes(lay.original(), opens),
-            "now": usage.swipes(lay, opens), "top": usage.top_apps(lay, opens, 12)}
+            "original": usage.swipes(src, opens),
+            "now": usage.swipes(lay, opens), "top": usage.top_apps(lay, opens, 12),
+            # folder taps: one per open of an app kept in a folder
+            "taps_original": usage.folder_taps(src, opens), "taps_now": usage.folder_taps(lay, opens),
+            # per app, in a unit that means something: opens (Screen Time) or days seen (device)
+            "unit": unit, "counts": {b: c for b, c in counts.items() if c > 0 and b in lay.nodes},
+            "rank": {b: i for i, (b, _) in enumerate(sorted(opens.items(), key=lambda kv: -kv[1]), 1) if b in lay.nodes}}
 
 
 def before_view() -> dict[str, Any]:
@@ -86,7 +93,8 @@ def before_view() -> dict[str, Any]:
 def view() -> dict[str, Any]:
     s = session()
     if s.layout is None:
-        return {"loaded": False, "source": s.source.name, "device_id": config.current_device()}
+        return {"loaded": False, "source": s.source.name, "device_id": config.current_device(),
+                "version": __version__, "settings": s.settings()}
     lay = s.layout
     d = lay.diff()
     moved = {k.rsplit("[", 1)[-1].rstrip("]") for k in d["moves"]}
@@ -109,6 +117,10 @@ def view() -> dict[str, Any]:
         "gaps": {"readable": s.gaps_readable, "count": len(lay.pins), "changed": d["gaps_changed"]},
         "slots": {"page": lay.page_slots, "dock": lay.dock_slots},
         "grid": lay.grid.to_dict(),
+        "version": __version__,
+        "settings": s.settings(),
+        "protected": len(s.protected()),
+        "saved_layouts": len(s.saved_layouts()),
     }
 
 
@@ -200,8 +212,15 @@ async def post_plan(request: Request) -> Response:
         lay = s.require()
         if kind == "unused":
             opens = await _ensure_usage(s)
-            items = usage.unused_items(lay, opens, keep)
-            return JSONResponse({"items": [_item(n, lay) for n in items], "view": view()})
+            counts, unit = usage.measure(s.usage)
+            items = usage.unused_items(lay, opens, keep, int(body.get("threshold", 0)), counts, s.protected())
+            out = []
+            for n in items:
+                d = _item(n, lay)
+                d["count"] = sum(counts.get(c.bundle_id or c.id, 0) for c in usage._leaves(n))
+                out.append(d)
+            return JSONResponse({"items": out, "unit": unit, "days": s.usage.get("days"),
+                                 "protected": len(s.protected()), "view": view()})
         if kind == "types":
             async with _device_lock:
                 types = await s.app_types()
@@ -220,11 +239,44 @@ async def post_plan(request: Request) -> Response:
             "groups": [{"name": name, "items": [_item(lay.nodes[i], lay) for i in ids]} for name, ids in groups.items()],
             "loose": [_item(n, lay) for n in loose],
             "existing": sorted(n.name for p in lay.pages for n in p if n.kind == "folder"),
-            "types": TYPES})
+            "types": TYPES,
+            "remembered": {k: len(v) for k, v in s.type_memory().items()} if kind == "types" else None})
     except (LayoutError, TypeError, ValueError, KeyError) as e:
         return _err(e)
     except OSError as e:
         return _err(e, 502)
+
+
+async def get_layouts(request: Request) -> Response:
+    if (bad := _guard(request)):
+        return bad
+    s = session()
+    return JSONResponse({"layouts": s.saved_layouts() if s.device_id else []})
+
+
+_update: dict[str, Any] | None = None  # the last answer, so a launch asks GitHub at most once
+
+
+async def get_update(request: Request) -> Response:
+    """Ask GitHub for the latest release. Only called when the person clicks "Check for
+    updates", or at launch if they turned automatic checks on."""
+    global _update
+    if (bad := _guard(request)):
+        return bad
+    if _update is None or request.query_params.get("fresh") or _update.get("error"):
+        _update = await asyncio.to_thread(updates.check)
+    return JSONResponse(_update)
+
+
+async def post_open_release(request: Request) -> Response:
+    """Open the release page in the default browser (a fixed address, never one from the page)."""
+    if (bad := _guard(request)):
+        return bad
+    url = (_update or {}).get("url") or updates.RELEASES
+    if not str(url).startswith(f"https://github.com/{updates.REPO}/"):
+        url = updates.RELEASES
+    webbrowser.open(url)
+    return JSONResponse({"ok": True})
 
 
 async def get_before(request: Request) -> Response:
@@ -263,9 +315,29 @@ async def post_op(request: Request) -> Response:
             if name == "optimize_usage":
                 s.edit(lambda lay: usage.optimize(lay, opens, args.get("keep_first_page", False)))
             else:
+                counts, _ = usage.measure(s.usage)
+                keep_ids = list(args.get("keep") or []) + s.protected()
                 s.edit(lambda lay: usage.total_efficiency(
                     lay, opens, args.get("unused", "keep"), bool(args.get("fill_dock")),
-                    args.get("keep_first_page", False), list(args.get("keep") or [])))
+                    args.get("keep_first_page", False), keep_ids, int(args.get("threshold", 0)), counts,
+                    bool(args.get("free_folders"))))
+        elif name == "save_layout":
+            s.save_layout(str(args.get("name", "")))
+        elif name == "load_layout":
+            report = s.load_layout(str(args.get("name", "")))
+            return JSONResponse({**view(), "report": report})
+        elif name == "delete_layout":
+            s.delete_layout(str(args.get("name", "")))
+        elif name == "remember_types":
+            s.remember_types(args.get("apps"), args.get("names"), bool(args.get("forget")))
+        elif name == "protect":
+            s.protect([str(i) for i in args.get("ids") or []], bool(args.get("on", True)))
+        elif name == "clear_protected":
+            s.protect(s.protected(), False)
+        elif name == "set_setting":
+            if args.get("key") not in ("auto_update_check",):
+                raise LayoutError("unknown setting")
+            s.set_setting(args["key"], bool(args.get("value")))
         elif name == "group_types":
             async with _device_lock:
                 types = await s.app_types()
@@ -401,6 +473,9 @@ app = Starlette(routes=[
     Route("/", index),
     Route("/api/state", get_state),
     Route("/api/before", get_before),
+    Route("/api/layouts", get_layouts),
+    Route("/api/update", get_update),
+    Route("/api/open-release", post_open_release, methods=["POST"]),
     Route("/api/op", post_op, methods=["POST"]),
     Route("/api/plan", post_plan, methods=["POST"]),
     Route("/api/read", post_read, methods=["POST"]),

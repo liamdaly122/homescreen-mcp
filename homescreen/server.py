@@ -28,7 +28,8 @@ medium=4x2, large=4x4. place_at puts an item in an exact spot, leaving gaps; any
 that. iOS doesn't report gaps made on the device over USB, so those close on apply. Leave page 1
 and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usage keeps the
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
-adds). Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
+adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts.
+set_app_type corrects an app's type for good. Folders: create_folder, rename_folder, delete_folder, group_by_type. To sort by color,
 call icon_colors first; get_icons only for the few you can't judge."""
 
 mcp = MCPServer("homescreen", instructions=INSTRUCTIONS)
@@ -154,6 +155,45 @@ async def app_types(ids: list[str] | None = None) -> dict[str, str]:
 
 
 @mcp.tool()
+def set_app_type(app_id: str, type: str) -> dict[str, Any]:
+    """Correct an app's type for good, e.g. set_app_type('com.acme.app', 'Finance'). Any folder
+    name works as a type. type='' means "never file this app into a folder". Remembered on this
+    Mac and used by app_types and group_by_type from then on."""
+    s = session()
+    if app_id not in s.require().nodes:
+        return {"ok": False, "error": f"unknown id {app_id!r}"}
+    s.remember_types({app_id: type.strip()})
+    return {"ok": True, "app": app_id, "type": type.strip() or None}
+
+
+@mcp.tool()
+def list_layouts() -> list[dict[str, Any]]:
+    """Layouts saved by name for this device (see save_layout)."""
+    return session().saved_layouts()
+
+
+@mcp.tool()
+def save_layout(name: str) -> dict[str, Any]:
+    """Save the current draft under a name (e.g. 'Work', 'Weekend') so it can be loaded again
+    later. Saving under an existing name replaces it. Nothing is written to the device."""
+    try:
+        return {"ok": True, **session().save_layout(name)}
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
+def load_layout(name: str) -> dict[str, Any]:
+    """Arrange the draft like a saved layout (one undo step). Apps removed since it was saved are
+    skipped; apps installed since go to the App Library. Still needs diff and apply to reach the
+    device."""
+    try:
+        return {"ok": True, **session().load_layout(name)}
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
 async def group_by_type(keep_first_page: bool = True, min_size: int = 2,
                         use_app_store: bool = False) -> dict[str, Any]:
     """Build folders automatically: loose apps go into a folder named after their type (Social,
@@ -245,7 +285,9 @@ async def screen_time(days: int = 30, source: str = "device") -> dict[str, Any]:
     return {"source": source, "days": u["days"], "background": u.get("background", []),
             "top": usage.top_apps(lay, u["opens"], 40),
             "swipes_on_phone": usage.swipes(lay.original(), u["opens"]),
-            "swipes_in_draft": usage.swipes(lay, u["opens"])}
+            "swipes_in_draft": usage.swipes(lay, u["opens"]),
+            "folder_taps_on_phone": usage.folder_taps(lay.original(), u["opens"]),
+            "folder_taps_in_draft": usage.folder_taps(lay, u["opens"])}
 
 
 async def _opens() -> dict[str, int] | str:
@@ -278,34 +320,55 @@ async def optimize_by_usage(keep_first_page: bool = False) -> dict[str, Any]:
 
 
 @mcp.tool()
-async def unused_apps(keep_first_page: bool = False) -> dict[str, Any]:
-    """The apps and folders with no recorded use, which total_efficiency(unused='library') would
-    send to the App Library. Changes nothing. Show this list to the user first, and pass the ids
-    they want to keep on the Home Screen as total_efficiency's `keep`."""
+async def unused_apps(keep_first_page: bool = False, threshold: int = 0) -> dict[str, Any]:
+    """The apps and folders used so little that total_efficiency(unused='library') would send
+    them to the App Library. threshold=0 lists apps never used; threshold=3 lists apps used at
+    most 3 times. The result's `unit` says what is counted: 'opens' (Screen Time) or 'days' the
+    app was seen (device reports). Apps the user protected are left out. Changes nothing. Show
+    this list to the user first, and pass the ids to keep as total_efficiency's `keep`."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
+    s = session()
+    counts, unit = usage.measure(s.usage)
     try:
-        items = usage.unused_items(session().require(), opens, keep_first_page)
+        items = usage.unused_items(s.require(), opens, keep_first_page, threshold, counts, s.protected())
     except LayoutError as e:
         return {"ok": False, "error": str(e)}
-    return {"ok": True, "count": len(items), "unused": [n.describe() for n in items]}
+    return {"ok": True, "count": len(items), "unit": unit, "always_kept": s.protected(),
+            "unused": [n.describe() for n in items]}
+
+
+@mcp.tool()
+def protect_apps(ids: list[str], protect: bool = True) -> dict[str, Any]:
+    """Always keep these apps on the Home Screen: total_efficiency never sends them to the App
+    Library, however little they are used. protect=False removes them from that list. Remembered
+    for this device."""
+    return {"ok": True, "always_kept": session().protect(ids, protect)}
 
 
 @mcp.tool()
 async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
-                           keep_first_page: bool = False, keep: list[str] | None = None) -> dict[str, Any]:
+                           keep_first_page: bool = False, keep: list[str] | None = None,
+                           threshold: int = 0, free_folders: bool = False) -> dict[str, Any]:
     """Total Efficiency: rebuild the pages for the fewest swipes. The most-used apps and folders
     fill page 1, then page 2, and so on, so half-empty pages merge and pages that empty out are
     removed; a page is added only when the icons don't fit. Widgets stay on their pages.
     unused='keep' puts apps with no recorded use on the last pages; unused='library' sends them
     to the App Library, which removes whole pages (call unused_apps and ask the user first; `keep`
     lists ids that stay on the Home Screen anyway). fill_dock=True puts the most-used apps into
-    free dock spots. Returns swipes and page counts before and after."""
+    free dock spots. threshold: an app is unused when used at most this many times (0 = never;
+    see unused_apps for the unit). free_folders=True takes the most-used apps out of their
+    folders, which saves the tap to open the folder. Protected apps (protect_apps) always stay.
+    Returns swipes, folder taps and page counts before and after."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
-    return _edit(lambda lay: usage.total_efficiency(lay, opens, unused, fill_dock, keep_first_page, keep))
+    s = session()
+    counts, _ = usage.measure(s.usage)
+    keep_ids = list(keep or []) + s.protected()
+    return _edit(lambda lay: usage.total_efficiency(lay, opens, unused, fill_dock, keep_first_page, keep_ids,
+                                                    threshold, counts, free_folders))
 
 
 @mcp.tool()

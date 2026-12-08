@@ -15,6 +15,8 @@ const sel = new Set();      // selected item ids
 let openFolder = null;      // id of the folder shown in the drawer
 let drag = null;            // { ids }
 let query = "";
+let badges = true;          // usage count on each icon, once usage has been read
+try { badges = localStorage.getItem("hs.badges") !== "0"; } catch (_) { /* private mode */ }
 
 // ---- server ----------------------------------------------------------------------------
 
@@ -164,7 +166,7 @@ function render() {
   $("#empty").hidden = loaded;
   $("#board").hidden = !loaded;
   $("#library-panel").hidden = !loaded;
-  for (const id of ["undo", "redo", "reset", "organize-btn", "search"]) $("#" + id).disabled = !loaded;
+  for (const id of ["undo", "redo", "reset", "organize-btn", "search", "layouts-btn"]) $("#" + id).disabled = !loaded;
   if (!loaded) {
     $("#device").textContent = V && V.source && V.source !== "phone" ? V.source : (deviceLabel() || "No device");
     $("#read").textContent = "Read device";
@@ -185,6 +187,21 @@ function render() {
   renderDrawer();
   renderSelection();
   renderFooter();
+}
+
+// How much an app or folder is used, as a small badge: opens (Screen Time) or days seen (device).
+function usageBadge(item) {
+  const u = V.usage;
+  if (!badges || !u || !u.ok || !u.counts) return null;
+  const kids = item.kind === "folder" ? (item.pages || []).flat() : [item];
+  const n = kids.reduce((t, k) => t + (u.counts[k.id] || 0), 0);
+  const best = Math.min(...kids.map((k) => u.rank[k.id] || 1e9));
+  const b = el("span", "ubadge" + (n ? (best <= 10 ? " hot" : "") : " none"),
+    n ? (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)) + (u.unit === "days" && item.kind !== "folder" ? "d" : "") : "0");
+  b.title = !n ? `No recorded use in the last ${u.days} days`
+    : u.unit === "days" && item.kind !== "folder" ? `Seen in use on ${n} of the last ${u.days} days`
+    : u.unit === "days" ? `Its apps add up to ${n} days of use` : `Opened ${n.toLocaleString()} times in the last ${u.days} days`;
+  return b;
 }
 
 function renderItem(item, container) {
@@ -209,6 +226,8 @@ function renderItem(item, container) {
     node.appendChild(iconImg(item));
   }
   node.appendChild(el("div", "name", item.name));
+  const badge = usageBadge(item);
+  if (badge) node.appendChild(badge);
   node.title = item.kind === "folder"
     ? `${item.name}: ${(item.pages || []).flat().length} apps (click to open)` : `${item.name}\n${item.id}`;
   if (sel.has(item.id)) node.classList.add("selected");
@@ -360,6 +379,18 @@ function renderUsage() {
     box.appendChild(el("div", "gain" + (pct < 0 ? " worse" : ""),
       pct > 0 ? `${pct}% fewer swipes` : pct < 0 ? `${-pct}% more swipes` : "Same as on the " + D()));
   }
+  if (u.taps_original || u.taps_now) {
+    const t = el("p", "note taps", `Folder taps (opening a folder to reach an app): ${u.taps_original.toLocaleString()} on the ${D()}, ${u.taps_now.toLocaleString()} in this draft.`);
+    t.title = "Total Efficiency can take your most-used apps out of their folders";
+    box.appendChild(t);
+  }
+  const tog = el("label", "check badges-toggle");
+  const tc = el("input");
+  tc.type = "checkbox";
+  tc.checked = badges;
+  tc.onchange = () => { badges = tc.checked; try { localStorage.setItem("hs.badges", badges ? "1" : "0"); } catch (_) {} render(); };
+  tog.append(tc, document.createTextNode(u.unit === "days" ? " Show days used on each icon" : " Show opens on each icon"));
+  box.appendChild(tog);
   const ul = el("ul", "top");
   for (const a of u.top) {
     const li = el("li");
@@ -947,6 +978,7 @@ async function showBackups() {
 async function organizeStep(title, busy, run) {
   const was = snapshot(V), token = V.diff.apply_token, pagesWas = V.pages.length;
   const swipesWas = V.usage && V.usage.ok ? V.usage.now : null;
+  const tapsWas = V.usage && V.usage.ok ? V.usage.taps_now : null;
   const ok = await withBusy(busy, run);
   if (!ok) return false;
   if (V.diff.apply_token === token) { toast("Nothing to change: it's already arranged that way", "ok"); return false; }
@@ -959,6 +991,8 @@ async function organizeStep(title, busy, run) {
   if (V.usage && V.usage.ok) {
     const from = swipesWas === null ? V.usage.original : swipesWas;
     stats.push([`${from.toLocaleString()}→${V.usage.now.toLocaleString()}`, "est. swipes"]);
+    const tf = tapsWas === null ? V.usage.taps_original : tapsWas;
+    if (tf !== V.usage.taps_now) stats.push([`${tf.toLocaleString()}→${V.usage.taps_now.toLocaleString()}`, "folder taps"]);
   }
   body.appendChild(statRow(stats));
   if (V.diff.problems.length) {
@@ -998,7 +1032,7 @@ async function organize(name) {
 }
 
 // A list of apps with a tick each. Returns the ids left ticked, or null if cancelled.
-async function pickApps({ title, intro, items, action }) {
+async function pickApps({ title, intro, items, action, unit, footer }) {
   const body = el("div");
   body.appendChild(el("p", null, intro));
   const bar = el("div", "pick-bar");
@@ -1016,7 +1050,8 @@ async function pickApps({ title, intro, items, action }) {
     c.onchange = () => upd();
     const kids = (it.pages || []).flat();
     row.append(c, iconImg(kids[0] || it), el("span", "n", it.name),
-      el("span", "w", it.kind === "folder" ? `folder · ${kids.length} apps` : ""));
+      el("span", "w", [it.kind === "folder" ? `folder · ${kids.length} apps` : "",
+        it.count ? (unit === "days" ? `${it.count} day${it.count === 1 ? "" : "s"}` : `${it.count} open${it.count === 1 ? "" : "s"}`) : ""].filter(Boolean).join(" · ")));
     row.title = it.kind === "folder" ? kids.map((k) => k.name).join(", ") : it.id;
     boxes.push([c, it.id]);
     list.appendChild(row);
@@ -1026,6 +1061,7 @@ async function pickApps({ title, intro, items, action }) {
   none.onclick = () => { boxes.forEach(([c]) => { c.checked = false; }); upd(); };
   upd();
   body.appendChild(list);
+  if (footer) body.appendChild(footer);
   const go = await modal({ title, body, noEnter: true, actions: [
     { label: "Cancel", value: () => false },
     { label: action, primary: true, value: () => true },
@@ -1047,7 +1083,26 @@ async function totalEfficiency() {
     body.appendChild(l);
     return c;
   };
-  const lib = check("Send apps with no recorded use to the App Library (you choose which on the next step)", V.library === null);
+  const lib = check("Send apps I barely use to the App Library (you choose which on the next step)", V.library === null);
+  const unit = V.usage && V.usage.ok ? V.usage.unit : null;
+  const row = el("label", "opt sub");
+  const thr = el("select");
+  const word = (n) => n === 0 ? "never used"
+    : unit === "days" ? `used on ${n} day${n === 1 ? "" : "s"} or fewer`
+    : unit === "opens" ? `opened ${n} time${n === 1 ? "" : "s"} or fewer` : `used ${n} time${n === 1 ? "" : "s"} or fewer`;
+  for (const n of [0, 1, 2, 3, 5, 10]) { const o = el("option", null, word(n)); o.value = n; thr.appendChild(o); }
+  thr.disabled = true;
+  lib.onchange = () => { thr.disabled = !lib.checked; };
+  row.append(el("span", null, "Count an app as barely used when it was"), thr);
+  body.appendChild(row);
+  if (V.protected) {
+    const p = el("p", "sub note");
+    const clr = el("button", "link", "Forget them");
+    clr.onclick = async () => { if (await op("clear_protected")) p.remove(); };
+    p.append(`${V.protected} app${V.protected === 1 ? " is" : "s are"} always kept on your Home Screen. `, clr);
+    body.appendChild(p);
+  }
+  const free = check("Take my most-used apps out of folders, so they open with one tap");
   const dock = check("Fill free dock spots with my most-used apps", V.dock.length >= G().dock);
   const first = check("Leave page 1 alone");
   body.appendChild(el("p", null, "You'll see every page before and after, and can cancel."));
@@ -1056,25 +1111,35 @@ async function totalEfficiency() {
     { label: "Continue", primary: true, value: () => true },
   ] });
   if (!go) return;
-  const args = { unused: "keep", fill_dock: dock.checked, keep_first_page: first.checked };
+  const threshold = Number(thr.value);
+  const args = { unused: "keep", fill_dock: dock.checked, keep_first_page: first.checked, free_folders: free.checked, threshold };
   if (lib.checked) {
     let plan;
     try {
-      plan = await withBusy("Checking which apps you use…", () => api("/api/plan", { kind: "unused", keep_first_page: first.checked }));
+      plan = await withBusy("Checking which apps you use…", () => api("/api/plan", { kind: "unused", keep_first_page: first.checked, threshold }));
     } catch (e) { return toast(e.message, "error"); }
     if (plan.view) setView(plan.view);
     if (plan.items.length) {
+      const always = el("label", "opt always");
+      const ac = el("input");
+      ac.type = "checkbox";
+      always.append(ac, el("span", null, "Always keep the apps I untick, and don't ask about them again"));
       const send = await pickApps({
-        title: `${plan.items.length} with no recorded use`,
+        title: threshold ? `${plan.items.length} barely used` : `${plan.items.length} with no recorded use`,
         intro: "Ticked apps go to the App Library. They stay installed and you can drag them back any time. Untick anything you want to keep on your Home Screen.",
-        items: plan.items, action: "Continue" });
+        items: plan.items, action: "Continue", unit: plan.unit, footer: always });
       if (send === null) return;
+      const kept = plan.items.filter((it) => !send.includes(it.id));
+      if (ac.checked && kept.length) {
+        // a folder is kept by protecting the apps inside it
+        await op("protect", { ids: kept.flatMap((it) => it.kind === "folder" ? (it.pages || []).flat().map((k) => k.id) : [it.id]) }, true);
+      }
       if (send.length) {
         args.unused = "library";
-        args.keep = plan.items.map((it) => it.id).filter((id) => !send.includes(id));
+        args.keep = kept.map((it) => it.id);
       }
     } else {
-      toast("Every app on your pages has some recorded use", "ok");
+      toast(threshold ? "No app on your pages is used that little" : "Every app on your pages has some recorded use", "ok");
     }
   }
   return organizeStep("Total Efficiency", "Rebuilding your pages…", () => op("total_efficiency", args));
@@ -1092,6 +1157,8 @@ async function groupIntoFolders(kind, keepFirst) {
   const LOOSE = "__loose__";
   const groups = plan.groups.map((g) => ({ key: g.name, name: g.name, on: true, items: [...g.items] }));
   let loose = [...plan.loose];
+  const start = new Map();   // where each app was proposed, to tell what the person corrected
+  for (const g of plan.groups) for (const it of g.items) start.set(it.id, g.name);
   const existing = new Set(plan.existing.map((n) => n.toLowerCase()));
   const body = el("div");
   body.appendChild(el("p", null, "These folders will be made from your loose apps" + (keepFirst ? " (page 1 is left alone)" : "")
@@ -1161,11 +1228,38 @@ async function groupIntoFolders(kind, keepFirst) {
     }
   };
   draw();
+  const mem = el("label", "opt ge-remember");
+  const mc = el("input");
+  mc.type = "checkbox";
+  mc.checked = true;
+  mem.append(mc, el("span", null, "Remember my changes here (renamed folders, moved apps) for next time"));
+  if (kind === "types") {
+    body.appendChild(mem);
+    const n = plan.remembered ? plan.remembered.apps + plan.remembered.names : 0;
+    if (n) {
+      const p = el("p", "note");
+      const f = el("button", "link", "Forget them");
+      f.onclick = async () => { if (await op("remember_types", { forget: true })) { p.textContent = "Forgotten. Open this again to see the standard grouping."; } };
+      p.append(`Using ${n} change${n === 1 ? "" : "s"} you made before. `, f);
+      body.appendChild(p);
+    }
+  }
   const go = await modal({ title: kind === "types" ? "Group into folders by type" : "Group by App Store category", body, wide: true, noEnter: true, actions: [
     { label: "Cancel", value: () => false },
     { label: "Continue", primary: true, value: () => true },
   ] });
   if (!go) return;
+  if (kind === "types" && mc.checked) {
+    const apps = {}, names = {};
+    for (const g of groups) {
+      const name = g.name.trim();
+      if (!name) continue;
+      if (plan.types.includes(g.key) && name !== g.key) names[g.key] = name;
+      for (const it of g.items) if (start.get(it.id) !== g.key) apps[it.id] = name;
+    }
+    for (const it of loose) if (start.has(it.id)) apps[it.id] = "";
+    if (Object.keys(apps).length || Object.keys(names).length) await op("remember_types", { apps, names }, true);
+  }
   const out = {};
   for (const g of groups) {
     const name = g.name.trim();
@@ -1175,6 +1269,84 @@ async function groupIntoFolders(kind, keepFirst) {
   if (!Object.keys(out).length) return toast("No folders chosen");
   return organizeStep("Group into folders", "Filing apps into folders…",
     () => op("file_into_folders", { groups: out, keep_first_page: keepFirst, compact: true }));
+}
+
+// Saved layouts: keep the draft under a name, and load one back later (shown before and after
+// first, like every other change).
+async function showLayouts() {
+  const { layouts } = await api("/api/layouts");
+  const body = el("div");
+  body.appendChild(el("p", null, `Keep an arrangement under a name, such as Work or Weekend, and switch back to it later. Layouts are saved on this Mac for this ${D()}. Loading one only changes the draft.`));
+  const row = el("div", "lay-new");
+  const name = el("input");
+  name.placeholder = "Name for the current draft";
+  name.maxLength = 60;
+  const save = el("button", "primary", "Save current draft");
+  row.append(name, save);
+  body.appendChild(row);
+  const list = el("div", "lay-list");
+  body.appendChild(list);
+  let pick = null;
+  const done = (v) => { pick = v; $("#modal-actions button").click(); };
+  save.onclick = async () => {
+    const n = name.value.trim();
+    if (!n) return name.focus();
+    if (layouts.some((l) => l.name.toLowerCase() === n.toLowerCase())
+      && !window.confirm(`Replace the saved layout “${n}” with the current draft?`)) return;
+    if (await op("save_layout", { name: n })) { toast(`Saved “${n}”`, "ok"); done(null); }
+  };
+  name.onkeydown = (e) => { if (e.key === "Enter") save.click(); };
+  if (!layouts.length) list.appendChild(el("p", "note", "No saved layouts yet."));
+  for (const l of layouts) {
+    const r = el("div", "lay-row");
+    const when = l.saved ? new Date(l.saved).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+    const info = el("div", "lay-info");
+    info.append(el("b", null, l.name), el("span", null, [`${l.pages} page${l.pages === 1 ? "" : "s"}`, `${l.apps} apps`, when].filter(Boolean).join(" · ")));
+    const load = el("button", null, "Load");
+    load.onclick = () => done({ load: l.name });
+    const del = el("button", "danger", "Delete");
+    del.onclick = async () => { if (window.confirm(`Delete the saved layout “${l.name}”?`) && await op("delete_layout", { name: l.name })) r.remove(); };
+    r.append(info, load, del);
+    list.appendChild(r);
+  }
+  await modal({ title: "Saved layouts", body, noEnter: true, actions: [{ label: "Close", value: () => null }] });
+  if (!pick || !pick.load) return;
+  let report = null;
+  const kept = await organizeStep(`Layout “${pick.load}”`, "Loading the layout…", async () => {
+    try {
+      const v = await api("/api/op", { op: "load_layout", args: { name: pick.load } });
+      report = v.report;
+      setView(v);
+      return true;
+    } catch (e) { toast(e.message, "error"); return false; }
+  });
+  if (kept && report) {
+    const gone = report.no_longer_installed.length, fresh = report.new_since_saved.length;
+    if (gone || fresh) toast([gone && `${gone} app${gone === 1 ? "" : "s"} in it no longer installed`,
+      fresh && `${fresh} installed since went to the App Library`].filter(Boolean).join("; "), "ok");
+  }
+}
+
+// Updates: asks GitHub for the latest release, only when asked to (or at launch if switched on).
+async function checkForUpdate(quiet) {
+  let u;
+  try { u = await api("/api/update" + (quiet ? "" : "?fresh=1")); } catch (e) { u = { error: e.message }; }
+  const pill = $("#update-pill");
+  pill.hidden = !u.newer;
+  if (u.newer) pill.textContent = `Update: ${u.latest}`;
+  if (quiet) return u;
+  if (u.error) { toast(`Couldn't check for updates: ${u.error}`, "error"); return u; }
+  if (!u.newer) { toast(`You have the latest version (${u.current})`, "ok"); return u; }
+  showUpdate(u);
+  return u;
+}
+
+async function showUpdate(u) {
+  if (!u) { try { u = await api("/api/update"); } catch (e) { return toast(e.message, "error"); } }
+  const go = await modal({ title: `Version ${u.latest} is available`,
+    body: `You have ${u.current}. The download page opens in your browser: get the .dmg, open it and drag Homescreen to Applications, replacing the old one.`,
+    actions: [{ label: "Later", value: () => false }, { label: "Open download page", primary: true, value: () => true }] });
+  if (go) api("/api/open-release", {}).catch((e) => toast(e.message, "error"));
 }
 
 // ---- wiring ------------------------------------------------------------------------------
@@ -1202,7 +1374,9 @@ $("#help").onclick = () => {
     ["Click a folder", "rename it, add folder pages, remove it or delete it with its apps"],
     ["Organize › Optimize", "most-used apps onto the earliest pages; your pages keep their shape"],
     ["Organize › Total Efficiency", "rebuilds the pages: merges, removes and adds pages around your usage"],
-    ["Organize › Group into folders by type", "builds folders like Social, Games and Finance for you"],
+    ["Organize › Group into folders by type", "builds folders like Social, Games and Finance for you, and remembers your corrections"],
+    ["Layouts", "save the draft under a name and load it back later"],
+    ["Numbers on icons", "how much each app is used, once App usage has been read"],
     ["Every Organize action", "shows your pages before and after first; Cancel leaves the draft as it was"],
     ["Preview", "every page before and after, side by side; filter to what changes or step through one page at a time"],
     ["Delete", "send the selected apps to the App Library"],
@@ -1217,6 +1391,18 @@ $("#help").onclick = () => {
   for (const [k, v] of tips) { const li = el("li"); li.append(el("b", null, k), el("span", "to", v)); ul.appendChild(li); }
   body.appendChild(ul);
   body.appendChild(el("p", null, "Nothing changes on the device until you apply. Apps in the App Library stay there."));
+  const about = el("div", "about");
+  const check = el("button", null, "Check for updates");
+  check.onclick = () => { $("#modal-actions button").click(); checkForUpdate(false); };
+  const auto = el("label", "check");
+  const ac = el("input");
+  ac.type = "checkbox";
+  ac.checked = !!(V && V.settings && V.settings.auto_update_check);
+  ac.onchange = () => op("set_setting", { key: "auto_update_check", value: ac.checked }, true);
+  auto.append(ac, document.createTextNode(" Check when the app opens"));
+  auto.title = "Off unless you tick it. A check only asks GitHub for the newest version number; nothing about you or your device is sent.";
+  about.append(el("span", null, `Version ${(V && V.version) || "?"}`), check, auto);
+  body.appendChild(about);
   modal({ title: "How Homescreen works", body, actions: [{ label: "Got it", primary: true, value: () => null }] });
 };
 $("#read-empty").onclick = readDevice;
@@ -1228,6 +1414,8 @@ $("#reset").onclick = async () => {
 $("#review").onclick = () => review(true);
 $("#compare").onclick = () => review(false);
 $("#backups-btn").onclick = () => showBackups().catch((e) => toast(e.message, "error"));
+$("#layouts-btn").onclick = () => showLayouts().catch((e) => toast(e.message, "error"));
+$("#update-pill").onclick = () => showUpdate();
 $("#organize-btn").onclick = (e) => { e.stopPropagation(); $("#organize-menu").hidden = !$("#organize-menu").hidden; };
 document.querySelectorAll("#organize-menu [data-op]").forEach((b) => { b.onclick = () => organize(b.dataset.op); });
 document.addEventListener("click", (e) => {
@@ -1286,4 +1474,5 @@ window.addEventListener("beforeunload", (e) => {
   if (V && V.loaded && V.diff.items_moved) { e.preventDefault(); e.returnValue = ""; }
 });
 
-api("/api/state").then(setView).catch((e) => { toast(e.message, "error"); setView({ loaded: false }); }).then(loadDevices);
+api("/api/state").then(setView).catch((e) => { toast(e.message, "error"); setView({ loaded: false }); }).then(loadDevices)
+  .then(() => { if (V && V.settings && V.settings.auto_update_check) checkForUpdate(true); });

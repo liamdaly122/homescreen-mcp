@@ -4,7 +4,7 @@
 
 Free and open source. Runs entirely on your Mac. No account, no server, no jailbreak.
 
-This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescreen-mcp) by Jonathan Kats. It adds Total Efficiency, folders by type, a side-by-side preview, folder deletion, iOS version checks and an automated Mac app build. See [What this fork adds](#what-this-fork-adds).
+This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescreen-mcp) by Jonathan Kats. It adds Total Efficiency, folders by type, saved layouts, usage numbers on the icons, a side-by-side preview, folder deletion, iOS version checks, an update check and an automated Mac app build. See [What this fork adds](#what-this-fork-adds).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/app-dark.png">
@@ -20,11 +20,14 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 - **App Library that stays put.** Apps you keep only in the App Library stay there when you apply, and you can drag apps into or out of it. Most tools get this wrong ([why](#why-other-tools-dump-app-library-apps-onto-your-home-screen)).
 - **App Bank** to park apps, folders or widgets while you rearrange.
 - **Optimize: fewer swipes.** Uses up to 30 days of app usage to move your most-used apps and folders onto the earliest pages, and your most-used apps onto each folder's first page. Your pages keep their shape: same number of pages, same number of icons on each. It shows the estimated page swipes before and after. Usage comes from the device itself (no setup) or from Screen Time synced to your Mac.
-- **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages **merge** and pages that empty out are **removed**; a page is **added** only when the icons don't fit. Optionally sends apps with no recorded use to the App Library and fills free dock spots with your top apps.
-- **Folders built for you, by type.** Loose apps are filed into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call: it uses the category each app declares, a table of well-known apps, and the app's name. Grouping by App Store category (a lookup on Apple's public API) is there too.
+- **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages **merge** and pages that empty out are **removed**; a page is **added** only when the icons don't fit. Optionally sends apps you barely use to the App Library (you set what counts: never used, or used up to 1, 2, 3, 5 or 10 times), takes your most-used apps out of their folders so they open with one tap, and fills free dock spots with your top apps. Apps you choose to always keep are never sent away.
+- **Folders built for you, by type.** Loose apps are filed into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call: it uses the category each app declares, a table of about 250 well-known apps, and the app's name. When you rename a proposed folder or move an app to a different one, that is remembered on your Mac and used next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
 - **Create, rename and delete folders** in the editor, through MCP and from the command line. Deleting can put the apps back on the page or send them to the App Library.
 - **Side-by-side preview of every page.** Before you apply, each page is shown as it is on the device next to how it will look, with the icons that move outlined and added or removed pages marked. Show only the pages that change, or step through one page at a time. It scales down to fit an iPad's wider grid or a small window.
 - **You check before anything is kept.** Every Organize action shows your pages before and after it, and Cancel leaves the draft as it was. Total Efficiency lists the apps with no recorded use so you can untick the ones to keep. Grouping shows the proposed folders first: rename one, leave one out, or move an app to another folder.
+- **Saved layouts.** Keep the draft under a name, such as Work or Weekend, and load it back later. Apps removed since are skipped and apps installed since go to the App Library. Loading shows before and after first.
+- **Usage on every icon.** Once usage has been read, each app and folder shows how much it is used (opens from Screen Time, or days seen from the device). The usage panel also counts folder taps: the extra tap each time you open a folder to reach an app.
+- **Update check.** *?* › *Check for updates* tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
 - **Other one-click sorts:** by color, A–Z, and A–Z inside folders.
 - **Undo/redo** for every change, multi-select, search, and swap (⌥-drop).
 - **Safe apply:**
@@ -33,8 +36,8 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
   3. The result is read back and verified.
   4. A failed write is never blindly retried.
   5. Any backup can be restored in one click.
-- **AI assistant (MCP):** 36 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
-- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | doctor | probe | ui`.
+- **AI assistant (MCP):** 41 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | layouts | doctor | version | probe | ui`.
 
 <img alt="Total Efficiency: every page before and after, side by side" src="docs/preview.png">
 
@@ -106,11 +109,17 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Folder management | Create, rename, remove | Also **delete with apps to the App Library**, a `homescreen folder` command, and a `delete_folder` MCP tool |
 | Preview | List of moves in the apply dialog | **Every page before and after, side by side**, in the editor and in `homescreen preview`, with a changed-pages filter and a page-by-page view |
 | Organize actions | Change the draft at once | **Show the result first**, with Cancel; an unused-apps checklist; an editable list of proposed folders |
+| Unused apps | Not in upstream | A **threshold** you choose, a list to untick from, and apps you can mark to **always keep** |
+| Folder taps | Not counted | Counted beside swipes; Total Efficiency can **take heavily used apps out of folders** |
+| App types | Not in upstream | About 250 known apps, plus **your corrections remembered** (`set_app_type` over MCP) |
+| Saved layouts | Not in upstream | **Save, load and delete named layouts** in the editor, over MCP and with `homescreen layouts` |
+| Usage in the editor | A side panel | Also a **number on each icon** |
+| Updates | Not in upstream | An **update check** against this fork's GitHub releases, off unless you ask |
 | iPad and other grids | Grid read from the device | Gaps are now written on the device's own grid (they were always written as 4×6), exact placement through MCP uses the device's rows and columns, and both optimizers keep iPad widget pages in the shape iPadOS gave them |
 | iOS versions | Tested versions listed | A stated floor of **iOS 18**, a per-version support level shown before applying, no gap data sent to versions without gaps, and `homescreen doctor` |
 | Mac app | Built by hand | **Built and attached to a GitHub Release automatically** when a version tag is pushed |
 
-Not verified in this fork: the new code was tested with the automated tests and in the editor against saved layouts, not on a physical device. The Mac app build workflow has not run yet.
+Not verified in this fork: the new code was tested with the automated tests and in the editor against saved layouts, not on a physical device. The Mac app build workflow has run and produced a working DMG.
 
 ## Why other tools dump App Library apps onto your Home Screen
 
@@ -145,7 +154,7 @@ Keys it leaves out (Today View, page IDs) keep their values on the phone. Any in
   - no item lost or duplicated, and an empty App Bank
 - **Screen Time** comes from the Biome `App.InFocus` streams macOS keeps for synced devices. Page swipes are estimated as page *N* costing *N−1* swipes, plus folder pages, with the dock free.
 - **App types** come from `LSApplicationCategoryType` in each app's own Info.plist (the device reports it with the installed-app list), then a built-in table of well-known apps, then any App Store genre already cached, then words in the app's name. See `homescreen/apptypes.py`.
-- **Local only.** The app listens on 127.0.0.1, and every change request needs a per-launch token. The one optional network call is *Group by App Store category*: it sends bundle IDs to Apple's public lookup API, asks first, and caches the results.
+- **Local only.** The app listens on 127.0.0.1, and every change request needs a per-launch token. The one optional network call is *Group by App Store category*: it sends bundle IDs to Apple's public lookup API, asks first, and caches the results. The other is the update check, which asks GitHub for this project's latest release number and sends nothing about you or your device; it runs only when you click *Check for updates*, or at launch if you turn that on.
 
 Data (drafts, backups, icon cache) lives in `~/Library/Application Support/homescreen-mcp`.
 
@@ -177,12 +186,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.2.1
+git tag v1.3.0
 ```
 ```bash
-git push origin v1.2.1
+git push origin v1.3.0
 ```
-The workflow runs the tests, builds `Homescreen-1.2.1.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.2.1` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.3.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.3.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

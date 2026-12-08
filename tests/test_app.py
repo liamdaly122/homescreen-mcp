@@ -583,3 +583,144 @@ def test_plan_endpoints_change_nothing(dict_phone, tmp_path, monkeypatch):
     assert c.post("/api/plan", json={"kind": "types"}).status_code == 403          # needs the token
     assert c.get("/api/state").json()["diff"]["items_moved"] == 0                    # nothing changed
     assert c.get("/api/before").json()["pages"]
+
+
+# ---- 1.3: type memory, saved layouts, thresholds and protected apps, folder taps, updates ----
+
+def test_version_matches_pyproject():
+    import tomllib
+    from pathlib import Path
+    import homescreen
+    meta = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert homescreen.__version__ == meta["project"]["version"]
+
+
+def test_type_corrections_are_remembered(tmp_path):
+    path = tmp_path / "p.plist"
+    ids = ["com.burbn.instagram", "com.reddit.Reddit", "io.q.w", "com.spotify.client"]
+    path.write_bytes(plistlib.dumps({"buttonBar": [], "iconLists": [ids], "ignored": []}))
+    s = Session(FileSource(path), tmp_path / "data")
+    run(s.read())
+    assert run(s.app_types()) == {"com.burbn.instagram": "Social", "com.reddit.Reddit": "Social",
+                                  "com.spotify.client": "Music"}
+    s.remember_types(apps={"io.q.w": "Games", "com.spotify.client": ""}, names={"Social": "Friends"})
+    # a second session on the same data folder sees them: they survive a restart
+    s2 = Session(FileSource(path), tmp_path / "data")
+    assert run(s2.app_types()) == {"com.burbn.instagram": "Friends", "com.reddit.Reddit": "Friends", "io.q.w": "Games"}
+    s2.remember_types(forget=True)
+    assert "io.q.w" not in run(s2.app_types())
+
+
+def test_saved_layouts_round_trip_and_reconcile(tmp_path):
+    path = tmp_path / "p.plist"
+    apps = [f"com.s.a{i}" for i in range(8)]
+    raw = {"buttonBar": [apps[0]], "iconLists": [apps[1:5], apps[5:]], "ignored": []}
+    path.write_bytes(plistlib.dumps(raw))
+    s = Session(FileSource(path), tmp_path / "data")
+    run(s.read())
+    s.edit(lambda l: l.create_folder("Box", [apps[1], apps[2]], "page:1", 0))
+    s.edit(lambda l: l.move(apps[7], "library"))
+    s.edit(lambda l: l.pin(apps[3], 1, 10))
+    want = (s.require().to_state(), s.require().to_library(), dict(s.require().pins))
+    assert s.save_layout("Work")["pages"] == 2
+    assert [(x["name"], x["pages"]) for x in s.saved_layouts()] == [("Work", 2)]
+    s.reset()
+    assert s.require().diff()["items_moved"] == 0
+    rep = s.load_layout("Work")
+    lay = s.require()
+    assert rep["problems"] == [] and rep["no_longer_installed"] == [] and rep["new_since_saved"] == []
+    names = lambda st: [[x.get("displayName") if "iconLists" in x else x["bundleIdentifier"] for x in p] for p in st]
+    assert names(lay.to_state()) == names(want[0]) and lay.pins == {apps[3]: 10}
+    assert [x["bundleIdentifier"] for x in lay.to_library()] == [apps[7]]
+    assert s.undo() and s.require().diff()["items_moved"] == 0          # one undo step
+
+    # the device changed since: one app removed, one installed
+    raw["iconLists"] = [apps[2:5], apps[5:] + ["com.s.new"]]
+    path.write_bytes(plistlib.dumps(raw))
+    run(s.read())
+    rep = s.load_layout("Work")
+    lay = s.require()
+    assert rep["no_longer_installed"] == [apps[1]] and rep["new_since_saved"] == ["com.s.new"]
+    assert lay.positions()["com.s.new"] == "App Library" and lay.validate() == []
+    s.delete_layout("Work")
+    assert s.saved_layouts() == []
+    with pytest.raises(LayoutError):
+        s.load_layout("Work")
+
+
+def test_unused_threshold_protected_and_units():
+    from homescreen import usage
+    lay = Layout([[], _apps("b", 6), _apps("c", 6)], library=[])
+    opens = {f"com.t.b{i}": 40 - i for i in range(6)} | {"com.t.c0": 3, "com.t.c1": 1}
+    ids = lambda items: sorted(n.id for n in items)
+    assert ids(usage.unused_items(lay, opens)) == [f"com.t.c{i}" for i in range(2, 6)]
+    assert ids(usage.unused_items(lay, opens, threshold=1)) == [f"com.t.c{i}" for i in range(1, 6)]
+    assert ids(usage.unused_items(lay, opens, threshold=3, keep=["com.t.c4"])) == \
+        ["com.t.c0", "com.t.c1", "com.t.c2", "com.t.c3", "com.t.c5"]
+    # device reports rank by score, but "unused" is judged in days seen
+    u = {"source": "device", "opens": {"com.t.c0": 11}, "days_seen": {"com.t.c0": 1}}
+    assert usage.measure(u) == ({"com.t.c0": 1}, "days") and usage.measure({"opens": {"a": 2}}) == ({"a": 2}, "opens")
+    res = usage.total_efficiency(lay, opens, unused="library", threshold=3, keep=["com.t.c0"])
+    assert len(res["to_app_library"]) == 5 and "com.t.c0" in {n.id for n in lay.pages[0]}
+
+
+def test_folder_taps_and_taking_top_apps_out_of_folders():
+    from homescreen import usage
+    from fake_phone import folder
+    hot, cold = _apps("hot", 2), _apps("cold", 4)
+    state = [[], [folder("Stuff", hot + cold[:2]), *_apps("x", 3)], [folder("Pair", cold[2:] )]]
+    opens = {"com.t.hot0": 100, "com.t.hot1": 60, "com.t.x0": 5}
+    lay = Layout(state, library=[])
+    assert usage.folder_taps(lay, opens) == 160
+    res = usage.total_efficiency(lay, opens)                            # folders left alone
+    assert res["folder_taps_after"] == 160 and res["taken_out_of_folders"] == []
+    lay = Layout(state, library=[])
+    res = usage.total_efficiency(lay, opens, free_folders=True)
+    assert sorted(res["taken_out_of_folders"]) == ["hot0", "hot1"]
+    assert (res["folder_taps_before"], res["folder_taps_after"]) == (160, 0)
+    assert [n.id for n in lay.pages[0]][:2] == ["com.t.hot0", "com.t.hot1"] and lay.validate() == []
+    stuff = next(n for n in lay.pages[0] if n.kind == "folder" and n.name == "Stuff")
+    assert [c.name for p in stuff.children for c in p] == ["cold0", "cold1"]
+
+
+def test_update_check():
+    from homescreen import updates, __version__
+    assert updates.newer("v9.0.0") and updates.newer("V99.1") and not updates.newer("v0.9.9")
+    assert not updates.newer(__version__) and not updates.newer("nonsense")
+    assert updates.parse("v1.2.10") > updates.parse("v1.2.9")
+    rel = {"tag_name": "v99.0.0", "html_url": "https://github.com/liamdaly122/homescreen-mcp/releases/tag/v99.0.0",
+           "assets": [{"name": "Homescreen-99.0.0.dmg", "browser_download_url": "https://example.invalid/x.dmg"}]}
+    u = updates.check(fetch=lambda: rel)
+    assert u["newer"] and u["latest"] == "99.0.0" and u["dmg"].endswith(".dmg") and u["current"] == __version__
+    def boom():
+        raise OSError("offline")
+    u = updates.check(fetch=boom)
+    assert not u["newer"] and "offline" in u["error"]
+
+
+def test_app_endpoints_for_layouts_settings_and_protection(dict_phone, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(dict_phone[0]))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    import homescreen.config as config
+    import homescreen.ui as ui
+    importlib.reload(config)
+    importlib.reload(ui)
+    c = TestClient(ui.app, base_url="http://127.0.0.1")
+    h = {"X-Token": ui.TOKEN}
+    op = lambda op_, **args: c.post("/api/op", json={"op": op_, "args": args}, headers=h)
+    v = c.post("/api/read", json={}, headers=h).json()
+    assert v["settings"] == {"auto_update_check": False} and v["version"]      # update checks are off by default
+    assert op("save_layout", name="Mine").json()["saved_layouts"] == 1
+    assert c.get("/api/layouts").json()["layouts"][0]["name"] == "Mine"
+    first = v["pages"][0][-1]["id"]
+    assert op("move", id=first, target="page:2").json()["diff"]["items_moved"] == 1
+    r = op("load_layout", name="Mine").json()
+    assert r["diff"]["items_moved"] == 0 and r["report"]["problems"] == []
+    assert op("delete_layout", name="Mine").json()["saved_layouts"] == 0
+    assert op("protect", ids=["com.example.app001"]).json()["protected"] == 1
+    assert op("clear_protected").json()["protected"] == 0
+    assert op("set_setting", key="auto_update_check", value=True).json()["settings"]["auto_update_check"] is True
+    assert op("set_setting", key="evil", value=True).status_code == 400
+    assert op("remember_types", apps={"com.example.app001": "Games"}).status_code == 200
+    assert c.post("/api/open-release", json={}).status_code == 403

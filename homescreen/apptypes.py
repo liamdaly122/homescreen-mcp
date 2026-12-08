@@ -4,6 +4,8 @@ Signals, strongest first:
 1. The category the app declares about itself (LSApplicationCategoryType in its Info.plist),
    which the device reports with the installed-app list.
 2. A table of well-known apps by bundle id (Apple's own apps declare no category).
+   Corrections you make in the folder editor are remembered and come before all of these
+   (see Session.type_memory).
 3. An App Store genre already in the local cache (from "Group by App Store category").
 4. Words in the app's name or bundle id.
 
@@ -82,19 +84,80 @@ KNOWN = {
     "com.hbo.hbonow": "Entertainment", "com.spotify.client": "Music", "com.google.ios.youtubemusic": "Music",
     "com.soundcloud.TouchApp": "Music", "com.shazam.Shazam": "Music", "com.audible.iphone": "Reading",
     "com.amazon.Lassen": "Reading", "com.google.photos": "Photo & Video", "com.adobe.lrmobile": "Photo & Video",
-    "com.vsco.cam": "Photo & Video", "com.canva.canvaeditor": "Photo & Video", "com.amazon.Amazon": "Shopping",
+    "com.visualsupply.cam": "Photo & Video", "com.canva.canvaeditor": "Photo & Video", "com.amazon.Amazon": "Shopping",
     "com.ebay.iphone": "Shopping", "com.etsy.etsyforios": "Shopping", "com.paypal.PPClient": "Finance",
     "com.squareup.cash": "Finance", "com.revolut.revolut": "Finance", "co.uk.getmondo": "Finance",
-    "com.venmo.touch.v2": "Finance", "com.coinbase.Coinbase": "Finance", "com.ubercab.UberClient": "Travel",
+    "net.kortina.labs.Venmo": "Finance", "com.vilcsak.bitcoin2": "Finance", "com.ubercab.UberClient": "Travel",
     "com.airbnb.app": "Travel", "com.booking.BookingApp": "Travel", "com.thetrainline": "Travel",
     "com.google.Maps": "Navigation", "com.waze.iphone": "Navigation", "com.citymapper.Citymapper": "Navigation",
-    "com.ubercab.UberEats": "Food & Drink", "com.deliveroo.orderapp": "Food & Drink", "com.doordash.DoorDash-Consumer": "Food & Drink",
+    "com.ubercab.UberEats": "Food & Drink", "com.deliveroo.orderapp": "Food & Drink", "doordash.DoorDashConsumer": "Food & Drink",
     "com.starbucks.mystarbucks": "Food & Drink", "com.strava.stravaride": "Health & Fitness",
     "com.myfitnesspal.mfp": "Health & Fitness", "com.calm.calmapp": "Health & Fitness", "com.duolingo.DuolingoMobile": "Education",
     "com.google.chrome.ios": "Utilities", "org.mozilla.ios.Firefox": "Utilities", "com.openai.chat": "Productivity",
     "com.anthropic.claude": "Productivity", "com.github.stormbreaker.prod": "Developer",
     "com.1password.1password": "Utilities", "com.google.Authenticator": "Utilities",
 }
+
+# More well-known apps, by type. Add yours here: one bundle id per word.
+_MORE = {
+    "Social": (
+        "com.tumblr.tumblr com.cardify.tinder co.hinge.mobile.ios"),
+    "Messaging": (
+        "com.viber com.skype.skype com.readdle.smartemail ch.protonmail.protonmail"),
+    "Work": (
+        "com.trello.trello net.box.BoxNet com.salesforce.chatter com.microsoft.officemobile "
+        "com.adobe.Adobe-Reader"),
+    "Productivity": (
+        "com.microsoft.onenote com.google.Slides com.google.Keep com.culturedcode.ThingsiPhone md.obsidian "
+        "com.agiletortoise.Drafts5 com.flexibits.fantastical2.iphone com.google.gemini com.microsoft.copilot "
+        "ai.perplexity.app"),
+    "Entertainment": (
+        "com.wbd.stream com.hulu.plus com.peacocktv.peacock com.plexapp.plex com.imdb.imdb "
+        "com.crunchyroll.iphone com.channel4.4od"),
+    "Music": (
+        "com.amazon.mp3.AmazonCloudPlayer com.pandora com.aspiro.TIDAL com.deezer.Deezer fm.overcast.overcast "
+        "au.com.shiftyjelly.podcasts com.bandcamp.client com.sonos.SonosController"),
+    "Reading": (
+        "com.medium.reader com.ideashower.ReadItLaterPro com.marcoarment.instapaperpro org.wikimedia.wikipedia"),
+    "Photo & Video": (
+        "com.lemon.lvoverseas com.niksoftware.snapseedforipad com.adobe.PSMobile"),
+    "Shopping": (
+        "com.alibaba.iAliexpress com.contextlogic.Wish com.zzkko com.einnovation.temu com.walmart.electronics "
+        "com.target.Target com.shopify.arrive"),
+    "Finance": (
+        "com.yourcompany.PPClient com.transferwise.Transferwise com.binance.dev com.robinhood.release.Robinhood "
+        "com.chase"),
+    "Travel": (
+        "com.zimride.instant com.tripadvisor.LocalPicks com.expedia.booking net.skyscanner.iphone "
+        "com.kayak.travel ee.taxify.taxify com.limebike com.grabtaxi.iphone"),
+    "Food & Drink": (
+        "com.grubhub.search com.mcdonalds.gma com.yelp.yelpiphone com.opentable.OpenTable"),
+    "Health & Fitness": (
+        "com.getsomeheadspace.headspace com.fitbit.FitbitMobile com.nike.nikeplus-gps com.garmin.connect.mobile "
+        "com.ouraring.oura com.whoop.iphone"),
+    "Education": (
+        "org.khanacademy.Khan-Academy com.google.Classroom com.instructure.icanvas"),
+    "News": (
+        "com.nytimes.NYTimes uk.co.bbc.news uk.co.guardian.iphone2 com.cnn.iphone com.flipboard.flipboard-ipad"),
+    "Weather": (
+        "com.weather.TWC com.grailr.CARROTweather"),
+    "Sports": (
+        "com.espn.ScoreCenter"),
+    "Games": (
+        "com.supercell.magic com.supercell.laser com.king.candycrushsaga com.mojang.minecraftpe "
+        "com.roblox.robloxmobile com.nianticlabs.pokemongo com.innersloth.amongus com.chess.iphone "
+        "com.nytimes.crossword com.valvesoftware.Steam"),
+    "Utilities": (
+        "com.brave.ios.browser com.duckduckgo.mobile.ios com.microsoft.msedge com.agilebits.onepassword-ios "
+        "com.microsoft.azureauthenticator com.authy com.lastpass.ilastpass com.8bit.bitwarden "
+        "com.google.Translate com.google.GoogleMobile com.wireguard.ios io.tailscale.ipn.ios com.amazon.echo "
+        "com.google.Chromecast com.philips.lighting.hue2 dk.simonbs.Scriptable"),
+    "Developer": (
+        "com.crystalnix.ServerAuditor com.apple.developer"),
+}
+for _type, _ids in _MORE.items():
+    for _id in _ids.split():
+        KNOWN.setdefault(_id, _type)
 
 # Words in a name or bundle id, checked in this order (first match wins).
 WORDS = [
