@@ -129,7 +129,7 @@ window.Tour = (() => {
       setTimeout(() => art.show("tidy"), 500);
       const copy = el("div", "tour-copy");
       copy.append(el("div", "tour-eyebrow", "That's the tour"), el("h2", null, "You're ready"),
-        el("p", null, `Everything you do is a draft until you choose Review & Apply, and your ${dev()}'s layout is backed up first. Open the tour again any time from the ? button.`));
+        el("p", null, `Everything you do is a draft until you choose Review & Apply, and your ${dev()}'s layout is backed up first. Open the tour again any time from the ⋯ menu.`));
       const acts = el("div", "tour-next");
       const all = !goals.size;
       const offer = (label, hint, fn) => {

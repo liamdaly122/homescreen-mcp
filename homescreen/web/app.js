@@ -106,6 +106,7 @@ function toast(msg, kind = "") {
 function modal({ title, body, actions, wide, noEnter }) {
   return new Promise((resolve) => {
     $("#modal .modal-card").classList.toggle("wide", !!wide);
+    $("#modal .modal-card").classList.remove("help-card");
     $("#modal-title").textContent = title;
     const b = $("#modal-body");
     b.replaceChildren();
@@ -167,9 +168,11 @@ function render() {
   $("#board").hidden = !loaded;
   $("#library-panel").hidden = !loaded;
   for (const id of ["undo", "redo", "reset", "organize-btn", "search", "layouts-btn"]) $("#" + id).disabled = !loaded;
+  $("#search").hidden = !loaded;
   if (!loaded) {
     $("#device").textContent = V && V.source && V.source !== "phone" ? V.source : (deviceLabel() || "No device");
     $("#read").textContent = "Read device";
+    $("#read").hidden = true;      // the big button in the middle is the one to press
     renderFooter();
     return;
   }
@@ -177,6 +180,7 @@ function render() {
   $("#device").textContent = [d.DeviceName, d.ProductVersion && (D() === "iPad" ? "iPadOS " : "iOS ") + d.ProductVersion].filter(Boolean).join(" · ") || V.source;
   $("#device-btn").title = (V.support && V.support.note) || "Choose a device";
   $("#read").textContent = "Read " + D();
+  $("#read").hidden = false;
   $("#undo").disabled = !V.history.undo;
   $("#redo").disabled = !V.history.redo;
   renderDock();
@@ -197,6 +201,7 @@ function usageBadge(item) {
   const kids = item.kind === "folder" ? (item.pages || []).flat() : [item];
   const n = kids.reduce((t, k) => t + (u.counts[k.id] || 0), 0);
   const best = Math.min(...kids.map((k) => u.rank[k.id] || 1e9));
+  if (!n) return null;      // nothing on unused icons: a zero on every one is only noise
   const b = el("span", "ubadge" + (n ? (best <= 10 ? " hot" : "") : " none"),
     n ? (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)) + (u.unit === "days" && item.kind !== "folder" ? "d" : "") : "0");
   b.title = !n ? `No recorded use in the last ${u.days} days`
@@ -362,36 +367,33 @@ function renderUsage() {
     box.appendChild(row);
     return;
   }
+  box.replaceChildren();
+  const head = el("div", "usage-head");
+  head.append(el("h2", null, "App usage"), el("span", "count", `${u.source === "device" ? "Device reports" : "Screen Time"} · ${u.days} days`));
+  if (u.source === "device") head.title = `From ${u.reports} memory reports on the ${D()}`;
+  box.appendChild(head);
+  const pct = u.original ? Math.round((1 - u.now / u.original) * 100) : 0;
+  const hero = el("div", "usage-hero");
+  hero.append(el("b", null, u.now.toLocaleString()), el("span", null, "estimated swipes with this draft"));
+  box.appendChild(hero);
+  box.appendChild(el("div", "gain" + (pct < 0 ? " worse" : pct === 0 ? " same" : ""),
+    pct > 0 ? `${pct}% fewer than on the ${D()}` : pct < 0 ? `${-pct}% more than on the ${D()}` : `Same as on the ${D()}`));
   const max = Math.max(u.original, u.now, 1);
-  const bars = el("div", "bars");
+  const bars = el("div", "hbars");
   for (const [label, val, cls] of [["On " + D(), u.original, ""], ["This draft", u.now, "now"]]) {
-    const b = el("div", "ubar " + cls);
-    const i = el("i");
-    i.style.height = `${Math.max(4, Math.round((val / max) * 62))}px`;
-    b.append(el("b", null, val.toLocaleString()), i, el("span", null, label));
-    bars.appendChild(b);
+    const row = el("div", "hbar " + cls);
+    const track = el("i");
+    track.appendChild(el("u")).style.width = `${Math.max(2, (val / max) * 100)}%`;
+    row.append(el("span", null, label), track, el("b", null, val.toLocaleString()));
+    bars.appendChild(row);
   }
-  box.appendChild(el("p", "note", u.source === "device"
-    ? `From ${u.reports} memory reports on the ${D()} over ${u.days} days. Estimated page swipes:`
-    : `Estimated page swipes, last ${u.days} days of Screen Time`));
   box.appendChild(bars);
-  if (u.original) {
-    const pct = Math.round((1 - u.now / u.original) * 100);
-    box.appendChild(el("div", "gain" + (pct < 0 ? " worse" : ""),
-      pct > 0 ? `${pct}% fewer swipes` : pct < 0 ? `${-pct}% more swipes` : "Same as on the " + D()));
-  }
   if (u.taps_original || u.taps_now) {
-    const t = el("p", "note taps", `Folder taps (opening a folder to reach an app): ${u.taps_original.toLocaleString()} on the ${D()}, ${u.taps_now.toLocaleString()} in this draft.`);
-    t.title = "Total Efficiency can take your most-used apps out of their folders";
+    const t = el("p", "note taps", u.taps_original === u.taps_now ? `Folder taps: ${u.taps_now.toLocaleString()}`
+      : `Folder taps: ${u.taps_original.toLocaleString()} → ${u.taps_now.toLocaleString()}`);
+    t.title = "The extra tap each time you open a folder to reach an app. Total Efficiency can take your most-used apps out of their folders.";
     box.appendChild(t);
   }
-  const tog = el("label", "check badges-toggle");
-  const tc = el("input");
-  tc.type = "checkbox";
-  tc.checked = badges;
-  tc.onchange = () => { badges = tc.checked; try { localStorage.setItem("hs.badges", badges ? "1" : "0"); } catch (_) {} render(); };
-  tog.append(tc, document.createTextNode(u.unit === "days" ? " Show days used on each icon" : " Show opens on each icon"));
-  box.appendChild(tog);
   const more = el("div", "usage-actions more");
   const tr = el("button", null, "Trends");
   tr.title = "Apps rising and falling, and how your swipes have changed";
@@ -401,11 +403,22 @@ function renderUsage() {
   cl.onclick = () => showCleanup().catch((e) => toast(e.message, "error"));
   more.append(tr, cl);
   box.appendChild(more);
+  const sub = el("div", "usage-sub");
+  const tog = el("label", "check badges-toggle");
+  const tc = el("input");
+  tc.type = "checkbox";
+  tc.checked = badges;
+  tc.onchange = () => { badges = tc.checked; try { localStorage.setItem("hs.badges", badges ? "1" : "0"); } catch (_) {} render(); };
+  tog.append(tc, document.createTextNode(" Show on icons"));
+  tog.title = u.unit === "days" ? "Days each app was seen in use, on its icon" : "Opens of each app, on its icon";
+  sub.append(el("span", "label", "Most used"), tog);
+  box.appendChild(sub);
   const ul = el("ul", "top");
   for (const a of u.top) {
     const li = el("li");
     li.append(iconImg({ icon: a.id, name: a.name }), el("span", "n", a.name),
-      el("span", "w", u.source === "device" ? a.where : `${a.opens.toLocaleString()} · ${a.where}`));
+      el("span", "w", u.source === "device" ? "" : a.opens.toLocaleString()));
+    li.title = a.where;
     ul.appendChild(li);
   }
   box.appendChild(ul);
@@ -432,7 +445,7 @@ function renderNudge() {
   later.title = "Hide this for a week";
   later.onclick = () => op("snooze_nudge", { days: 7 });
   const never = el("button", "link", "Stop suggesting");
-  never.onclick = () => op("set_setting", { key: "nudge", value: false }).then((ok) => ok && toast("Turned off. Turn it back on under ?", "ok"));
+  never.onclick = () => op("set_setting", { key: "nudge", value: false }).then((ok) => ok && toast("Turned off. Turn it back on in Settings.", "ok"));
   box.append(el("i", "nudge-dot"), text, show, later, never);
 }
 
@@ -1604,60 +1617,99 @@ $("#device-btn").onclick = (e) => {
   m.hidden = !m.hidden;
   if (!m.hidden) loadDevices();
 };
-$("#help").onclick = () => {
-  const tips = [
-    ["Drag an icon", "drop on the left or right edge of another icon to place it there"],
-    ["Drop on an app's middle", "make a folder with both"],
-    ["Drop on a folder", "put it inside"],
-    ["Hold ⌥ Option while dropping on an icon", "swap the two"],
-    ["Drop on an empty spot", "place it exactly there, leaving gaps (blue dot = placed)"],
-    ["⌘-click", "select several, then New folder or To App Library"],
-    ["Click a folder", "rename it, add folder pages, remove it or delete it with its apps"],
-    ["Organize › Optimize", "most-used apps onto the earliest pages; your pages keep their shape"],
-    ["Organize › Total Efficiency", "rebuilds the pages: merges, removes and adds pages around your usage"],
-    ["Organize › Group into folders by type", "builds folders like Social, Games and Finance for you, and remembers your corrections"],
-    ["Layouts", "save the draft under a name and load it back later; export one as a file or import one"],
-    ["Device menu › Connect over Wi-Fi", "read and apply without the cable, after connecting by cable once"],
-    ["App usage › Trends", "apps you use more or less, and your swipes at each reading"],
-    ["App usage › Clean-up ideas", "apps with no recorded use and the storage they take; nothing is removed"],
-    ["Numbers on icons", "how much each app is used, once App usage has been read"],
-    ["Every Organize action", "shows your pages before and after first; Cancel leaves the draft as it was"],
-    ["Preview", "every page before and after, side by side; filter to what changes or step through one page at a time"],
-    ["Delete", "send the selected apps to the App Library"],
-    ["App Bank", "park items while you rearrange; empty it before applying"],
-    ["⌘Z / ⇧⌘Z", "undo / redo, as far back as you like"],
-    ["⌘F", "search; matches are outlined, the rest dim"],
-    ["App usage", "from the device's memory reports or Screen Time, and Organize › Optimize"],
-    ["Take the tour", "a short guided walk through the editor, shaped by what you want to do"],
-    ["Review & Apply", "backs up the device's layout, writes yours, then reads it back to check"],
+// Help and settings: a short list on the left, one section at a time on the right.
+function openHelp(start) {
+  const sections = [
+    ["basics", "The basics", "Everything here is a draft. Nothing reaches your device until you apply.", [
+      ["Move an icon", "Drag it. Drop on the edge of another icon to put it beside that one."],
+      ["Make a folder", "Drop one app onto the middle of another, or onto a folder."],
+      ["Select several", "⌘-click icons, then choose New folder or To App Library."],
+      ["Edit a folder", "Click it to rename it, add pages, ungroup it or delete it."],
+      ["Set things aside", "Park icons in the App Bank at the bottom while you rearrange."],
+    ]],
+    ["organize", "Organize", "One-click arrangements. Each shows your pages before and after, and Cancel changes nothing.", [
+      ["Optimize", "Moves your most-used apps to the earliest pages. Your pages keep their shape."],
+      ["Total Efficiency", "Rebuilds the pages around your usage, merging or removing pages."],
+      ["Group into folders", "Builds folders such as Social, Games and Finance. You can edit them first."],
+      ["Sort", "By color, A–Z, or A–Z inside every folder."],
+    ]],
+    ["usage", "App usage", "Read how much you use each app, from the device or from Screen Time.", [
+      ["Numbers on icons", "How much each app is used."],
+      ["Swipes", "An estimate of the page swipes your layout costs you."],
+      ["Trends", "Apps you use more or less, and your swipes over time."],
+      ["Clean-up ideas", "Apps you don't use and the storage they take. Nothing is removed."],
+    ]],
+    ["apply", "Save and apply", "You decide when a draft becomes real.", [
+      ["Preview", "Every page before and after, side by side."],
+      ["Review & Apply", "Backs up the device's layout, writes yours, then checks it."],
+      ["Backups", "Restore any earlier layout from the ⋯ menu."],
+      ["Layouts", "Save a draft under a name, load it later, or share it as a file."],
+      ["Wi-Fi", "Turn it on in the device menu to work without the cable."],
+    ]],
+    ["keys", "Shortcuts", "", [
+      ["⌘Z", "Undo"], ["⇧⌘Z", "Redo"], ["⌘F", "Search"], ["⌘-click", "Select several"],
+      ["⌥-drop", "Swap two icons"], ["Delete", "Send the selection to the App Library"], ["Esc", "Clear the selection or close a folder"],
+    ]],
+    ["settings", "Settings", "", null],
   ];
-  const body = el("div");
-  const ul = el("ul", "moves");
-  for (const [k, v] of tips) { const li = el("li"); li.append(el("b", null, k), el("span", "to", v)); ul.appendChild(li); }
-  body.appendChild(ul);
-  body.appendChild(el("p", null, "Nothing changes on the device until you apply. Apps in the App Library stay there."));
-  const about = el("div", "about");
-  const check = el("button", null, "Check for updates");
-  check.onclick = () => { $("#modal-actions button").click(); checkForUpdate(false); };
-  const auto = el("label", "check");
-  const ac = el("input");
-  ac.type = "checkbox";
-  ac.checked = !!(V && V.settings && V.settings.auto_update_check);
-  ac.onchange = () => op("set_setting", { key: "auto_update_check", value: ac.checked }, true);
-  auto.append(ac, document.createTextNode(" Check when the app opens"));
-  auto.title = "Off unless you tick it. A check only asks GitHub for the newest version number; nothing about you or your device is sent.";
-  const tour = el("button", null, "Take the tour");
-  tour.onclick = () => { $("#modal-actions button").click(); window.Tour.welcome(); };
-  const ng = el("label", "check");
-  const nc = el("input");
-  nc.type = "checkbox";
-  nc.checked = !(V && V.settings && V.settings.nudge === false);
-  nc.onchange = () => op("set_setting", { key: "nudge", value: nc.checked }, true);
-  ng.append(nc, document.createTextNode(" Suggest optimising when my usage shifts"));
-  about.append(tour, ng, el("span", null, `Version ${(V && V.version) || "?"}`), check, auto);
-  body.appendChild(about);
-  modal({ title: "How Homescreen works", body, actions: [{ label: "Got it", primary: true, value: () => null }] });
-};
+  const body = el("div", "help");
+  const nav = el("nav", "help-nav");
+  const pane = el("div", "help-pane");
+  body.append(nav, pane);
+  const show = (id) => {
+    const [, title, intro, rows] = sections.find((s) => s[0] === id);
+    nav.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
+    pane.replaceChildren(el("h3", null, title));
+    if (intro) pane.appendChild(el("p", "help-intro", intro));
+    if (id === "settings") return settings(pane);
+    const list = el("div", id === "keys" ? "help-keys" : "help-rows");
+    for (const [k, v] of rows) {
+      const row = el("div", "help-row");
+      row.append(el(id === "keys" ? "kbd" : "b", null, k), el("span", null, v));
+      list.appendChild(row);
+    }
+    pane.appendChild(list);
+  };
+  const settings = (box) => {
+    const toggle = (text, hint, on, change) => {
+      const l = el("label", "switch-row");
+      const c = el("input");
+      c.type = "checkbox";
+      c.checked = on;
+      c.onchange = () => change(c.checked);
+      const t = el("span", "t");
+      t.append(el("b", null, text), el("small", null, hint));
+      l.append(t, c);
+      box.appendChild(l);
+    };
+    toggle("Suggest optimising", "Show a banner when Optimize would save a meaningful number of swipes.",
+      !(V && V.settings && V.settings.nudge === false), (v) => op("set_setting", { key: "nudge", value: v }, true));
+    toggle("Check for updates at launch", "Only asks GitHub for the newest version number.",
+      !!(V && V.settings && V.settings.auto_update_check), (v) => op("set_setting", { key: "auto_update_check", value: v }, true));
+    const about = el("div", "about");
+    const tour = el("button", null, "Take the tour");
+    tour.onclick = () => { $("#modal-actions button").click(); window.Tour.welcome(); };
+    const check = el("button", null, "Check for updates");
+    check.onclick = () => { $("#modal-actions button").click(); checkForUpdate(false); };
+    about.append(tour, check, el("span", "spacer"), el("span", null, `Version ${(V && V.version) || "?"}`));
+    box.appendChild(about);
+  };
+  for (const [id, title] of sections) {
+    const b = el("button", null, title);
+    b.dataset.id = id;
+    b.onclick = () => show(id);
+    nav.appendChild(b);
+  }
+  show(start || "basics");
+  modal({ title: "Help", body, noEnter: true, actions: [{ label: "Done", primary: true, value: () => null }] });
+  $("#modal .modal-card").classList.add("help-card");
+}
+$("#help").onclick = () => openHelp("basics");
+$("#settings-btn").onclick = () => openHelp("settings");
+$("#tour-btn").onclick = () => window.Tour.welcome();
+$("#update-btn").onclick = () => checkForUpdate(false);
+$("#more-btn").onclick = (e) => { e.stopPropagation(); $("#more-menu").hidden = !$("#more-menu").hidden; };
+$("#more-menu").addEventListener("click", () => { $("#more-menu").hidden = true; });
 $("#read-empty").onclick = readDevice;
 $("#undo").onclick = () => op("undo");
 $("#redo").onclick = () => op("redo");
@@ -1673,6 +1725,7 @@ $("#organize-btn").onclick = (e) => { e.stopPropagation(); $("#organize-menu").h
 document.querySelectorAll("#organize-menu [data-op]").forEach((b) => { b.onclick = () => organize(b.dataset.op); });
 document.addEventListener("click", (e) => {
   if (!$("#organize-menu").contains(e.target)) $("#organize-menu").hidden = true;
+  if (!$("#more-menu").contains(e.target)) $("#more-menu").hidden = true;
   if (!$("#device-menu").contains(e.target)) $("#device-menu").hidden = true;
 });
 $("#keep-first").checked = localStorage.getItem("hs.keepFirst") !== "0";

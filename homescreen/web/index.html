@@ -26,31 +26,51 @@
   </div>
   <div class="menu-wrap">
     <button id="organize-btn" aria-haspopup="true">Organize ▾</button>
-    <div class="menu" id="organize-menu" hidden>
-      <button data-op="optimize_usage" title="Most-used apps onto the earliest pages. Your pages keep their shape.">Optimize: fewer swipes</button>
-      <button data-op="total_efficiency" title="Rebuild the pages around your usage: merges, removes and adds pages as needed.">Total Efficiency…</button>
-      <button data-op="group_types" title="Folders named Social, Games, Finance and so on, worked out on this Mac.">Group into folders by type</button>
-      <button data-op="sort_color">Sort by color</button>
-      <button data-op="sort_alpha">Sort A–Z</button>
-      <button data-op="group_categories">Group by App Store category…</button>
-      <button data-op="sort_folders">Sort inside folders A–Z</button>
-      <button data-op="remove_empty">Remove empty pages and folders</button>
+    <div class="menu rich" id="organize-menu" hidden>
+      <div class="menu-label">By how much you use each app</div>
+      <button data-op="optimize_usage"><b>Optimize: fewer swipes</b><small>Most-used apps onto the earliest pages. Your pages keep their shape.</small></button>
+      <button data-op="total_efficiency"><b>Total Efficiency…</b><small>Rebuilds the pages: merges, removes and adds pages as needed.</small></button>
+      <div class="menu-label">Into folders</div>
+      <button data-op="group_types"><b>Group into folders by type</b><small>Social, Games, Finance and so on. You edit them first.</small></button>
+      <button data-op="group_categories"><b>Group by App Store category…</b><small>Looks the categories up on Apple's App Store.</small></button>
+      <div class="menu-label">Sort</div>
+      <div class="menu-pair">
+        <button data-op="sort_color"><b>By color</b></button>
+        <button data-op="sort_alpha"><b>A–Z</b></button>
+        <button data-op="sort_folders" title="Sort the apps inside every folder A–Z"><b>Inside folders</b></button>
+      </div>
+      <div class="menu-label">Tidy</div>
+      <button data-op="remove_empty"><b>Remove empty pages and folders</b></button>
       <label class="check"><input type="checkbox" id="keep-first" checked> Leave page 1 alone</label>
     </div>
   </div>
   <button id="layouts-btn" title="Save this arrangement under a name, or load a saved one">Layouts</button>
-  <button id="reset">Reset</button>
-  <button id="backups-btn">Backups</button>
   <button id="update-pill" class="update-pill" hidden title="A newer version is available"></button>
-  <button id="help" title="How it works" aria-label="Help">?</button>
-  <button id="read" class="primary">Read device</button>
+  <button id="read" title="Read the layout from the device again">Read device</button>
+  <div class="menu-wrap">
+    <button id="more-btn" class="icon-btn" aria-haspopup="true" aria-label="More" title="More"><svg viewBox="0 0 20 20"><circle cx="4" cy="10" r="1.7" fill="currentColor"/><circle cx="10" cy="10" r="1.7" fill="currentColor"/><circle cx="16" cy="10" r="1.7" fill="currentColor"/></svg></button>
+    <div class="menu" id="more-menu" hidden>
+      <button id="backups-btn">Backups…</button>
+      <button id="reset">Reset all changes</button>
+      <div class="menu-sep"></div>
+      <button id="help">Help</button>
+      <button id="settings-btn">Settings</button>
+      <button id="tour-btn">Take the tour</button>
+      <button id="update-btn">Check for updates</button>
+    </div>
+  </div>
 </header>
 
 <main id="main">
   <section id="empty" class="empty" hidden>
     <div class="empty-card">
+      <svg class="empty-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="11" height="11" rx="3" fill="#ff9f0a"/><rect x="18" y="3" width="11" height="11" rx="3" fill="#30d158"/><rect x="3" y="18" width="11" height="11" rx="3" fill="#0a84ff"/><rect x="18" y="18" width="11" height="11" rx="3" fill="#bf5af2"/></svg>
       <h1>Arrange your Home Screen</h1>
-      <p>Connect your iPhone or iPad with a cable, unlock it and tap <b>Trust</b> if asked. Then read its Home Screen. Nothing changes on the device until you choose Apply.</p>
+      <ol class="empty-steps">
+        <li><b>Connect</b><span>Plug in your iPhone or iPad, unlock it and tap Trust if asked.</span></li>
+        <li><b>Arrange</b><span>Drag icons, or let Organize do it. It is all a draft.</span></li>
+        <li><b>Apply</b><span>Nothing changes on the device until you choose to.</span></li>
+      </ol>
       <button class="primary big" id="read-empty">Read device</button>
     </div>
   </section>
@@ -93,9 +113,10 @@
   </div>
   <div id="folder-pages" class="folder-pages"></div>
   <div class="drawer-foot">
-    <button id="folder-add-page">Add folder page</button>
-    <button id="folder-dissolve" class="danger" title="Its apps go back onto the page">Remove folder</button>
-    <button id="folder-delete" class="danger" title="Its apps leave the Home Screen for the App Library">Delete with apps</button>
+    <button id="folder-add-page">Add a page</button>
+    <span class="spacer"></span>
+    <button id="folder-dissolve" title="Remove the folder. Its apps go back onto the page.">Ungroup</button>
+    <button id="folder-delete" class="danger" title="Remove the folder and send its apps to the App Library">Delete…</button>
   </div>
 </aside>
 

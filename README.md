@@ -27,13 +27,13 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 - **You check before anything is kept.** Every Organize action shows your pages before and after it, and Cancel leaves the draft as it was. Total Efficiency lists the apps with no recorded use so you can untick the ones to keep. Grouping shows the proposed folders first: rename one, leave one out, or move an app to another folder.
 - **Saved layouts.** Keep the draft under a name, such as Work or Weekend, and load it back later. Apps removed since are skipped and apps installed since go to the App Library. Loading shows before and after first.
 - **Usage on every icon.** Once usage has been read, each app and folder shows how much it is used (opens from Screen Time, or days seen from the device). The usage panel also counts folder taps: the extra tap each time you open a folder to reach an app.
-- **Update check.** *?* › *Check for updates* tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
+- **Update check.** *⋯* › *Check for updates* tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
 - **Connect over Wi-Fi.** Turn it on once in the device menu while the cable is plugged in. After that you can read and apply without the cable, as long as the device is awake and on the same network as the Mac. It is the same switch as Finder's *Show this iPhone when on Wi-Fi*.
 - **Trends.** Each time usage is read, a reading is kept on your Mac. Trends shows which apps you use more or less, and the swipes your layout cost at each reading, with each apply marked.
 - **A nudge to optimise again.** Once a device's usage has been read, it is read again when you open its layout. If Optimize would save at least 10% and 25 swipes on an untouched layout, a banner says so. *Not now* hides it for a week, and you can turn it off.
 - **Layout files.** Export a saved layout as a `.homescreenlayout` file (it lands in Downloads) and import one on another Mac. Apps that aren't installed there are skipped when it is loaded.
 - **Clean-up ideas.** A list of the apps you installed that have no recorded use, largest first, with the storage each takes. It is only a list: Homescreen never removes an app.
-- **A guided tour on first run.** It asks what you want to do (fewer swipes, tidy folders, arrange by hand, several layouts) and walks only those parts of the editor, with a few steps you try yourself. Open it again from *?* › *Take the tour*.
+- **A guided tour on first run.** It asks what you want to do (fewer swipes, tidy folders, arrange by hand, several layouts) and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
 - **Other one-click sorts:** by color, A–Z, and A–Z inside folders.
 - **Undo/redo** for every change, multi-select, search, and swap (⌥-drop).
 - **Safe apply:**
@@ -197,12 +197,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.4.0
+git tag v1.5.0
 ```
 ```bash
-git push origin v1.4.0
+git push origin v1.5.0
 ```
-The workflow runs the tests, builds `Homescreen-1.4.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.4.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.5.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.5.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp
