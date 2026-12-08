@@ -131,8 +131,8 @@ def _ops() -> dict[str, Callable[..., Callable[[Layout], Any]]]:
         "remove_empty": lambda: lambda lay: lay.drop_empty(),
         "sort_alpha": lambda keep_first_page=True: lambda lay: organize.alphabetical(lay, keep_first_page),
         "sort_folders": lambda: lambda lay: organize.sort_folder_contents(lay),
-        "file_into_folders": lambda groups, keep_first_page=True:
-            lambda lay: organize.into_folders(lay, groups, keep_first_page),
+        "file_into_folders": lambda groups, keep_first_page=True, compact=False:
+            lambda lay: organize.into_folders(lay, groups, keep_first_page, compact=compact),
     }
 
 
@@ -172,6 +172,61 @@ async def get_state(request: Request) -> Response:
     return JSONResponse(view())
 
 
+async def _ensure_usage(s: Any) -> dict[str, int]:
+    """Usage already loaded, else the device's own reports, else Screen Time on this Mac."""
+    if s.usage is None or not s.usage.get("ok"):
+        try:
+            async with _device_lock:
+                await s.load_device_usage()
+        except Exception:
+            s.usage = None
+        if not (s.usage or {}).get("ok"):
+            await asyncio.to_thread(s.load_usage)
+    if not s.usage.get("ok"):
+        raise LayoutError(s.usage.get("error", "no usage data"))
+    return s.usage["opens"]
+
+
+async def post_plan(request: Request) -> Response:
+    """What an Organize action would do, for the person to check and edit first. Changes nothing.
+    kind 'unused': the apps Total Efficiency would send to the App Library.
+    kind 'types' / 'categories': the folders grouping would make, {name: [items]}."""
+    if (bad := _guard(request)):
+        return bad
+    body = await _json(request)
+    kind, keep = body.get("kind"), bool(body.get("keep_first_page", True))
+    s = session()
+    try:
+        lay = s.require()
+        if kind == "unused":
+            opens = await _ensure_usage(s)
+            items = usage.unused_items(lay, opens, keep)
+            return JSONResponse({"items": [_item(n, lay) for n in items], "view": view()})
+        if kind == "types":
+            async with _device_lock:
+                types = await s.app_types()
+            groups = organize.type_groups(lay, types, keep)
+        elif kind == "categories":
+            ids = [n.id for p in lay.pages for n in p if n.kind == "app"]
+            cats = await asyncio.to_thread(organize.fetch_categories, ids, DATA / "categories.json")
+            groups = organize.category_groups(lay, cats, keep)
+        else:
+            raise LayoutError(f"unknown plan {kind!r}")
+        start = 1 if keep and lay.pages else 0
+        filed = {i for ids in groups.values() for i in ids}
+        loose = [n for p in lay.pages[start:] for n in p if n.kind == "app" and n.id not in filed]
+        from .apptypes import TYPES
+        return JSONResponse({
+            "groups": [{"name": name, "items": [_item(lay.nodes[i], lay) for i in ids]} for name, ids in groups.items()],
+            "loose": [_item(n, lay) for n in loose],
+            "existing": sorted(n.name for p in lay.pages for n in p if n.kind == "folder"),
+            "types": TYPES})
+    except (LayoutError, TypeError, ValueError, KeyError) as e:
+        return _err(e)
+    except OSError as e:
+        return _err(e, 502)
+
+
 async def get_before(request: Request) -> Response:
     if (bad := _guard(request)):
         return bad
@@ -204,23 +259,13 @@ async def post_op(request: Request) -> Response:
             else:
                 await asyncio.to_thread(s.load_usage, int(args.get("days", 30)))
         elif name in ("optimize_usage", "total_efficiency"):
-            if s.usage is None or not s.usage.get("ok"):  # the device's own reports first, then Screen Time on this Mac
-                try:
-                    async with _device_lock:
-                        await s.load_device_usage()
-                except Exception:
-                    s.usage = None
-                if not (s.usage or {}).get("ok"):
-                    await asyncio.to_thread(s.load_usage)
-            if not s.usage.get("ok"):
-                raise LayoutError(s.usage.get("error", "no usage data"))
-            opens = s.usage["opens"]
+            opens = await _ensure_usage(s)
             if name == "optimize_usage":
                 s.edit(lambda lay: usage.optimize(lay, opens, args.get("keep_first_page", False)))
             else:
                 s.edit(lambda lay: usage.total_efficiency(
                     lay, opens, args.get("unused", "keep"), bool(args.get("fill_dock")),
-                    args.get("keep_first_page", False)))
+                    args.get("keep_first_page", False), list(args.get("keep") or [])))
         elif name == "group_types":
             async with _device_lock:
                 types = await s.app_types()
@@ -357,6 +402,7 @@ app = Starlette(routes=[
     Route("/api/state", get_state),
     Route("/api/before", get_before),
     Route("/api/op", post_op, methods=["POST"]),
+    Route("/api/plan", post_plan, methods=["POST"]),
     Route("/api/read", post_read, methods=["POST"]),
     Route("/api/apply", post_apply, methods=["POST"]),
     Route("/api/devices", get_devices),

@@ -552,3 +552,34 @@ def test_side_by_side_preview(dict_phone, tmp_path, monkeypatch):
     html = run(preview.render(s, tmp_path / "p.html")).read_text()
     assert "On your iPhone now" in html and "After you apply" in html
     assert html.count('<td class="label">') == pages + 1 and "removed" in html   # dock + every page
+
+
+def test_unused_list_and_keep():
+    from homescreen import usage
+    pages = [_apps("b", 6), _apps("c", 6)]
+    opens = {f"com.t.b{i}": 9 - i for i in range(5)}
+    lay = Layout([[], *pages], library=[])
+    idle = [n.id for n in usage.unused_items(lay, opens)]
+    assert sorted(idle) == ["com.t.b5"] + [f"com.t.c{i}" for i in range(6)]
+    res = usage.total_efficiency(lay, opens, unused="library", keep=["com.t.c0", "com.t.c3"])
+    assert len(res["to_app_library"]) == 5 and lay.validate() == []
+    assert {"com.t.c0", "com.t.c3"} <= {n.id for n in lay.pages[0]}
+
+
+def test_plan_endpoints_change_nothing(dict_phone, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(dict_phone[0]))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    import homescreen.config as config
+    import homescreen.ui as ui
+    importlib.reload(config)
+    importlib.reload(ui)
+    c = TestClient(ui.app, base_url="http://127.0.0.1")
+    h = {"X-Token": ui.TOKEN}
+    assert c.post("/api/read", json={}, headers=h).status_code == 200
+    r = c.post("/api/plan", json={"kind": "types"}, headers=h)
+    assert r.status_code == 200 and {"groups", "loose", "existing", "types"} <= set(r.json())
+    assert c.post("/api/plan", json={"kind": "nope"}, headers=h).status_code == 400
+    assert c.post("/api/plan", json={"kind": "types"}).status_code == 403          # needs the token
+    assert c.get("/api/state").json()["diff"]["items_moved"] == 0                    # nothing changed
+    assert c.get("/api/before").json()["pages"]

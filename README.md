@@ -23,7 +23,8 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 - **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages **merge** and pages that empty out are **removed**; a page is **added** only when the icons don't fit. Optionally sends apps with no recorded use to the App Library and fills free dock spots with your top apps.
 - **Folders built for you, by type.** Loose apps are filed into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call: it uses the category each app declares, a table of well-known apps, and the app's name. Grouping by App Store category (a lookup on Apple's public API) is there too.
 - **Create, rename and delete folders** in the editor, through MCP and from the command line. Deleting can put the apps back on the page or send them to the App Library.
-- **Side-by-side preview of every page.** Before you apply, each page is shown as it is on the device next to how it will look, with the icons that move outlined and added or removed pages marked.
+- **Side-by-side preview of every page.** Before you apply, each page is shown as it is on the device next to how it will look, with the icons that move outlined and added or removed pages marked. Show only the pages that change, or step through one page at a time. It scales down to fit an iPad's wider grid or a small window.
+- **You check before anything is kept.** Every Organize action shows your pages before and after it, and Cancel leaves the draft as it was. Total Efficiency lists the apps with no recorded use so you can untick the ones to keep. Grouping shows the proposed folders first: rename one, leave one out, or move an app to another folder.
 - **Other one-click sorts:** by color, A–Z, and A–Z inside folders.
 - **Undo/redo** for every change, multi-select, search, and swap (⌥-drop).
 - **Safe apply:**
@@ -32,8 +33,14 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
   3. The result is read back and verified.
   4. A failed write is never blindly retried.
   5. Any backup can be restored in one click.
-- **AI assistant (MCP):** 35 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
+- **AI assistant (MCP):** 36 tools so Claude (or any MCP client) can read, rearrange, sort and explain your layout. Writing to the phone stays off unless you enable it.
 - **CLI** for scripting: `homescreen read | show | diff | preview | apply | backups | restore | folder | doctor | probe | ui`.
+
+<img alt="Total Efficiency: every page before and after, side by side" src="docs/preview.png">
+
+<img alt="Group into folders by type: the proposed folders, editable before anything changes" src="docs/folders.png">
+
+The two pictures above use a made-up layout with placeholder icons.
 
 ## Requirements
 
@@ -97,7 +104,8 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Usage window | All memory reports on the device | The last 30 days, from either source |
 | Folders by type | App Store category lookup (network) in the editor | **Offline grouping by type** in the editor and as one MCP tool (`group_by_type`); large groups split across folder pages; the holes left behind are closed |
 | Folder management | Create, rename, remove | Also **delete with apps to the App Library**, a `homescreen folder` command, and a `delete_folder` MCP tool |
-| Preview | List of moves in the apply dialog | **Every page before and after, side by side**, in the editor and in `homescreen preview` |
+| Preview | List of moves in the apply dialog | **Every page before and after, side by side**, in the editor and in `homescreen preview`, with a changed-pages filter and a page-by-page view |
+| Organize actions | Change the draft at once | **Show the result first**, with Cancel; an unused-apps checklist; an editable list of proposed folders |
 | iPad and other grids | Grid read from the device | Gaps are now written on the device's own grid (they were always written as 4×6), exact placement through MCP uses the device's rows and columns, and both optimizers keep iPad widget pages in the shape iPadOS gave them |
 | iOS versions | Tested versions listed | A stated floor of **iOS 18**, a per-version support level shown before applying, no gap data sent to versions without gaps, and `homescreen doctor` |
 | Mac app | Built by hand | **Built and attached to a GitHub Release automatically** when a version tag is pushed |

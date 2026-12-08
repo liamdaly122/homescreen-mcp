@@ -266,8 +266,38 @@ def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False) 
     return {"swipes_before": before, "swipes_after": swipes(lay, opens), "pages": len(lay.pages)}
 
 
+def _idle(lay: Layout, pages: list[list[Node]], ranked: list[Node], opens: dict[str, int],
+          keep: set[str] | None = None) -> list[Node]:
+    """The items in ranked (best first) that were never opened and may leave the Home Screen.
+    keep: ids that stay whatever their usage (for a folder, its own id or any app in it)."""
+    known = {x.bundle_id for x in lay.nodes.values() if x.bundle_id}
+    if sum(1 for b, c in opens.items() if c > 0 and b in known) < MIN_USED_APPS:
+        raise LayoutError("not enough usage data to tell which apps are unused; "
+                          "use unused='keep', or load more usage first")
+    keep = keep or set()
+    # pages the device laid out itself must stay full, so enough icons stay to fill them
+    need = last = 0
+    for page in pages:
+        cap = (sum(1 for x in page if x.kind != "widget") if _as_laid_out(lay, page)
+               else lay.page_slots - sum(x.slots for x in page if x.kind == "widget"))
+        need += max(cap, 0)
+        if _as_laid_out(lay, page):
+            last = need
+    return [x for x in ranked[last:] if x.kind in ("app", "webclip", "folder") and _score(x, opens) == 0
+            and x.id not in keep and not any(c.id in keep for c in _leaves(x))]
+
+
+def unused_items(lay: Layout, opens: dict[str, int], keep_first_page: bool = False) -> list[Node]:
+    """What Total Efficiency would send to the App Library with unused='library': top-level apps
+    and folders with no recorded use. Changes nothing."""
+    start = 1 if keep_first_page and lay.pages else 0
+    pages = lay.pages[start:]
+    ranked = sorted((x for p in pages for x in p if x.kind != "widget"), key=lambda n: -_score(n, opens))
+    return _idle(lay, pages, ranked, opens)
+
+
 def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", fill_dock: bool = False,
-                     keep_first_page: bool = False) -> dict[str, Any]:
+                     keep_first_page: bool = False, keep: list[str] | None = None) -> dict[str, Any]:
     """Rebuild the pages for the fewest swipes. The most-opened apps and folders fill page 1,
     then page 2, and so on, so half-empty pages merge and pages that empty out are removed; a
     page is added only when the icons don't fit. Widgets stay on their pages.
@@ -276,6 +306,7 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
       "keep"     they go last, on the final pages
       "library"  they leave the Home Screen for the App Library, which removes whole pages
     fill_dock: put the most-opened apps into free dock spots (nothing leaves the dock).
+    keep: ids of unused apps or folders that stay on the Home Screen anyway.
     """
     if unused not in ("keep", "library"):
         raise LayoutError("unused must be 'keep' or 'library'")
@@ -299,19 +330,7 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
 
     to_library: list[Node] = []
     if unused == "library":
-        known = {x.bundle_id for x in lay.nodes.values() if x.bundle_id}
-        if sum(1 for b, c in opens.items() if c > 0 and b in known) < MIN_USED_APPS:
-            raise LayoutError("not enough usage data to tell which apps are unused; "
-                              "use unused='keep', or load more usage first")
-        # pages the device laid out itself must stay full, so enough icons stay to fill them
-        need = last = 0
-        for k, page in enumerate(pages):
-            cap = (sum(1 for x in page if x.kind != "widget") if _as_laid_out(lay, page)
-                   else lay.page_slots - sum(x.slots for x in page if x.kind == "widget"))
-            need += max(cap, 0)
-            if _as_laid_out(lay, page):
-                last = need
-        idle = [x for x in ranked[last:] if x.kind in ("app", "webclip", "folder") and _score(x, opens) == 0]
+        idle = _idle(lay, pages, ranked, opens, set(keep or []))
         for n in idle:
             ranked.remove(n)
             to_library.extend(_leaves(n))

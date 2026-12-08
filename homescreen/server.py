@@ -278,18 +278,34 @@ async def optimize_by_usage(keep_first_page: bool = False) -> dict[str, Any]:
 
 
 @mcp.tool()
+async def unused_apps(keep_first_page: bool = False) -> dict[str, Any]:
+    """The apps and folders with no recorded use, which total_efficiency(unused='library') would
+    send to the App Library. Changes nothing. Show this list to the user first, and pass the ids
+    they want to keep on the Home Screen as total_efficiency's `keep`."""
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    try:
+        items = usage.unused_items(session().require(), opens, keep_first_page)
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "count": len(items), "unused": [n.describe() for n in items]}
+
+
+@mcp.tool()
 async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
-                           keep_first_page: bool = False) -> dict[str, Any]:
+                           keep_first_page: bool = False, keep: list[str] | None = None) -> dict[str, Any]:
     """Total Efficiency: rebuild the pages for the fewest swipes. The most-used apps and folders
     fill page 1, then page 2, and so on, so half-empty pages merge and pages that empty out are
     removed; a page is added only when the icons don't fit. Widgets stay on their pages.
     unused='keep' puts apps with no recorded use on the last pages; unused='library' sends them
-    to the App Library, which removes whole pages (ask the user first). fill_dock=True puts the
-    most-used apps into free dock spots. Returns swipes and page counts before and after."""
+    to the App Library, which removes whole pages (call unused_apps and ask the user first; `keep`
+    lists ids that stay on the Home Screen anyway). fill_dock=True puts the most-used apps into
+    free dock spots. Returns swipes and page counts before and after."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
-    return _edit(lambda lay: usage.total_efficiency(lay, opens, unused, fill_dock, keep_first_page))
+    return _edit(lambda lay: usage.total_efficiency(lay, opens, unused, fill_dock, keep_first_page, keep))
 
 
 @mcp.tool()
