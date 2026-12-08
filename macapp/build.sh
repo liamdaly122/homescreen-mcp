@@ -54,9 +54,29 @@ cat > $APP/Contents/Info.plist <<PLIST
 </dict></plist>
 PLIST
 
-echo "• ad-hoc signing (not notarized)"
-codesign --force --deep --sign - $APP
-codesign --verify --deep --strict $APP
+# Signing. With CODESIGN_IDENTITY set (a "Developer ID Application: ..." certificate in the
+# keychain) the app is signed for distribution, which notarization needs. Without it the app is
+# signed ad hoc, which runs on this Mac but makes macOS warn everyone else.
+IDENTITY=${CODESIGN_IDENTITY:-}
+ENT=$ROOT/macapp/entitlements.plist
+if [[ -n $IDENTITY ]]; then
+  echo "• signing as $IDENTITY"
+  ENGINE=$APP/Contents/Resources/engine
+  # every program and library inside the engine first, then the engine itself, then the app
+  find $ENGINE -type f | while read -r f; do
+    [[ $f == $ENGINE/engine ]] && continue
+    if file -b "$f" | grep -q "Mach-O"; then
+      codesign --force --timestamp --options runtime --sign "$IDENTITY" "$f"
+    fi
+  done
+  codesign --force --timestamp --options runtime --entitlements $ENT --sign "$IDENTITY" $ENGINE/engine
+  codesign --force --timestamp --options runtime --entitlements $ENT --sign "$IDENTITY" $APP
+  codesign --verify --strict --verbose=2 $APP
+else
+  echo "• ad-hoc signing (not notarized)"
+  codesign --force --deep --sign - $APP
+  codesign --verify --deep --strict $APP
+fi
 
 echo "• dmg"
 DMG=$BUILD/Homescreen-$VERSION.dmg
@@ -65,4 +85,30 @@ rm -rf $STAGE $DMG && mkdir -p $STAGE
 cp -R $APP $STAGE/ && ln -s /Applications $STAGE/Applications
 hdiutil create -quiet -volname "Homescreen $VERSION" -srcfolder $STAGE -ov -format UDZO $DMG
 rm -rf $STAGE
+
+# Notarization: Apple checks the signed DMG and issues a ticket, which is then attached to it, so
+# it opens on any Mac without the "could not verify" warning. Needs the three APPLE_ values.
+if [[ -n $IDENTITY ]]; then
+  codesign --force --timestamp --sign "$IDENTITY" $DMG
+  if [[ -n ${APPLE_ID:-} && -n ${APPLE_TEAM_ID:-} && -n ${APPLE_APP_PASSWORD:-} ]]; then
+    echo "• notarizing (this takes a few minutes)"
+    OUT=$BUILD/notary.json
+    xcrun notarytool submit $DMG --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+      --password "$APPLE_APP_PASSWORD" --wait --output-format json > $OUT || true
+    NOTARY_STATUS=$(/usr/bin/python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('status',''))" $OUT 2>/dev/null || true)
+    NOTARY_ID=$(/usr/bin/python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('id',''))" $OUT 2>/dev/null || true)
+    if [[ $NOTARY_STATUS != Accepted ]]; then
+      echo "notarization did not pass (status: ${NOTARY_STATUS:-unknown})"
+      cat $OUT || true
+      [[ -n $NOTARY_ID ]] && xcrun notarytool log $NOTARY_ID --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+        --password "$APPLE_APP_PASSWORD" || true
+      exit 1
+    fi
+    xcrun stapler staple $DMG
+    xcrun stapler validate $DMG
+    echo "• notarized and stapled"
+  else
+    echo "• signed, not notarized (set APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD to notarize)"
+  fi
+fi
 echo "built $APP ($(du -sh $APP | cut -f1)) and $DMG ($(du -sh $DMG | cut -f1))"

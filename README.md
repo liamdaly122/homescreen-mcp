@@ -112,7 +112,7 @@ The pictures on this page use a made-up layout with placeholder icons.
 
 **The app:** download `Homescreen-<version>.dmg` from [Releases](https://github.com/liamdaly122/homescreen-mcp/releases), open it and drag Homescreen to Applications. No Python and no command line needed.
 
-The app isn't notarized by Apple (that needs a paid developer account), so the first time macOS says it "could not verify" the app and won't open it. Click **Done** (not Move to Bin), then go to System Settings › Privacy & Security, scroll to Security and click **Open Anyway**. You only do this once. On macOS 14 you can also right-click Homescreen in Applications and choose **Open**. From Terminal, `xattr -dr com.apple.quarantine /Applications/Homescreen.app` does the same.
+Releases built with a signing certificate are signed and notarized by Apple and open like any other app. If a release was built without one, macOS says it "could not verify" the app the first time: click **Done** (not Move to Bin), then go to System Settings › Privacy & Security, scroll to Security and click **Open Anyway**. You only do this once. From Terminal, `xcrun stapler validate` on the DMG tells you whether it is notarized.
 
 **Or the Python package** (CLI, MCP server and the same editor in your browser):
 ```bash
@@ -281,6 +281,20 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 ```
 - Without a phone: `HOMESCREEN_FIXTURE=<layout.plist> homescreen ui`. Build a test layout with `python tests/fake_phone.py fake.plist --dict`.
 - On a booted simulator: `HOMESCREEN_SIM=booted homescreen ui`.
+
+### Signing and notarizing a release
+
+The release workflow signs and notarizes the app when these five repository secrets exist (GitHub › Settings › Secrets and variables › Actions). Without them it builds an unsigned app, as before.
+
+| Secret | What it is |
+|---|---|
+| `MACOS_CERTIFICATE` | Your **Developer ID Application** certificate, exported from Keychain Access as a `.p12` file and base64-encoded |
+| `MACOS_CERTIFICATE_PASSWORD` | The password you set when exporting the `.p12` |
+| `APPLE_ID` | The Apple Account email of your developer account |
+| `APPLE_TEAM_ID` | Your 10-character Team ID (developer.apple.com › Account › Membership details) |
+| `APPLE_APP_PASSWORD` | An app-specific password made at account.apple.com › Sign-In and Security |
+
+To build a signed app on your own Mac, set `CODESIGN_IDENTITY` to the certificate's name (`security find-identity -v -p codesigning` lists it) and, to notarize as well, the three `APPLE_` values, then run `macapp/build.sh`.
 
 ## Disclaimer
 
