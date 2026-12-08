@@ -35,6 +35,7 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **Folders by type.** Files loose apps into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call. You can rename a proposed folder, leave one out or move an app to another folder before anything changes, and your corrections are remembered for next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
 - **Sorts:** by color, A to Z, and A to Z inside folders.
 - **Favour my thumb.** Choose *Right hand*, *Left hand* or *Either hand* in the Organize menu. Optimize and Total Efficiency then put the most-used apps on each page in the bottom rows, on the side you hold the phone. Apps stay on the same pages, so the swipe count is the same. Widgets and pinned items do not move.
+- **Bring back apps you use a lot.** Lists the apps you open often that are only in the App Library, ticks the ones used at least as much as a typical app on your Home Screen, and puts the ones you choose on a page. Total Efficiency has the same option and ranks them into place.
 - **Rank by part of the week.** Screen Time records when each app is opened, so Optimize and Total Efficiency can rank by *Work hours*, *Mornings and evenings* or *Weekends* in place of the whole week. Arrange for one, save it as a layout, and switch when it suits you.
 - **Pages for Focus modes.** Groups your apps onto pages by when you use them: all week first, then work hours, then mornings and evenings, then weekends. It then lists which pages to pick for each Focus. You choose those pages yourself on the device, in Settings > Focus > Customise Screens. Homescreen cannot set that.
 - **Pin in place.** Click an app or folder and choose *Pin in place*. Every action in this menu then leaves it on its page, in its exact spot, and Total Efficiency never sends it to the App Library. Pins are remembered for each device, and you can still drag a pinned item yourself.
@@ -75,8 +76,8 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
 - **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
 - **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
-- **AI assistant (MCP):** 56 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
-- **CLI** for scripting: `homescreen read | show | diff | preview | apply | reset | optimize | efficiency | sort | group | tidy | times | focus | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`. The Organize menu is all there, so a full run is three commands:
+- **AI assistant (MCP):** 58 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | reset | optimize | efficiency | bring | sort | group | tidy | times | focus | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`. The Organize menu is all there, so a full run is three commands:
 
   ```bash
   homescreen read
@@ -159,7 +160,7 @@ With the app instead of the Python package, use `/Applications/Homescreen.app/Co
 
 Then ask things like *"put my apps in alphabetical order"*, *"organize my apps by color"*, *"daily apps on page one, the rest in folders"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
 
-The 56 tools cover what the editor does: reading and moving things (one at a time or several at once), pinning items in place, both optimizers, usage by time of day and pages for Focus modes, folders by type, saved layouts (save, load, delete, export, import, copy from another device), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
+The 58 tools cover what the editor does: reading and moving things (one at a time or several at once), pinning items in place, both optimizers, usage by time of day and pages for Focus modes, folders by type, saved layouts (save, load, delete, export, import, copy from another device), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
 
 The assistant edits a draft. You apply it in the app (`homescreen ui`, then Review & Apply) or with `homescreen apply <token>`. To let the assistant apply by itself, start the server with `HOMESCREEN_ALLOW_APPLY=1`.
 
@@ -176,6 +177,7 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Organize actions | Change the draft at once | **Show the result first**, with Cancel; an unused-apps checklist; an editable list of proposed folders |
 | Unused apps | Not in upstream | A **threshold** you choose, a list to untick from, and apps you can mark to **always keep** |
 | Thumb reach | Not available | **Favour my thumb**: the most-used apps on each page go to the bottom rows on your holding side (`thumb` on `optimize_by_usage` and `total_efficiency` over MCP) |
+| App Library | Apps can only be sent there | **Finds well-used apps that are only in the App Library and brings them back** (`used_but_not_on_home_screen`, `bring_back_from_library`, `homescreen bring`) |
 | Time of day | Not available | **Rank by work hours, evenings or weekends** (`when` on both optimizers), and **Pages for Focus modes** (`time_of_day`, `focus_pages`, `homescreen times`, `homescreen focus`) |
 | Keeping things put | "Leave page 1 alone" only | **Pin any app or folder in place** on any page; both optimizers, the sorts and grouping work around it (`pin_in_place` over MCP, `homescreen pin`) |
 | Folder taps | Not counted | Counted beside swipes; Total Efficiency can **take heavily used apps out of folders** |

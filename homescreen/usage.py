@@ -633,10 +633,56 @@ def free_top_apps(lay: Layout, opens: dict[str, int], start: int = 0) -> list[st
     return out
 
 
+# ---- used a lot, but not on the Home Screen ------------------------------------------------
+
+def library_usage(lay: Layout, opens: dict[str, int]) -> dict[str, Any]:
+    """Apps that are only in the App Library and have recorded use, most-used first. An app is
+    used "a lot" when it is opened at least as often as the typical app on the Home Screen:
+    the median of the dock's and pages' apps (folders' too) that have any use. Changes nothing.
+    Returns {"bar": that median, "apps": [(node, opens, a_lot)]}."""
+    if lay.library is None:
+        return {"bar": 0, "apps": []}
+    on = sorted(opens.get(c.bundle_id or c.id, 0) for n in [*lay.dock, *(x for p in lay.pages for x in p)]
+                for c in _leaves(n) if c.kind in ("app", "webclip") and opens.get(c.bundle_id or c.id, 0) > 0)
+    bar = max(on[len(on) // 2] if on else 1, 1)
+    apps = sorted(((n, opens.get(n.bundle_id or n.id, 0)) for n in lay.library), key=lambda x: -x[1])
+    return {"bar": bar, "apps": [(n, c, c >= bar) for n, c in apps if c > 0]}
+
+
+def bring_back(lay: Layout, opens: dict[str, int], ids: list[str] | None = None,
+               keep_first_page: bool = True) -> dict[str, Any]:
+    """Put apps from the App Library onto the Home Screen: `ids`, or with none given the ones
+    used a lot (see library_usage). Most-used first, each goes on the earliest page with a free
+    spot (after page 1 when keep_first_page), and a new last page is added when there is none.
+    Nothing already on the Home Screen moves. Run optimize afterwards to rank them into place."""
+    if lay.library is None:
+        raise LayoutError("this device interface doesn't expose the App Library")
+    in_lib = {n.id: n for n in lay.library}
+    if ids is None:
+        ids = [n.id for n, _, a_lot in library_usage(lay, opens)["apps"] if a_lot]
+    missing = [i for i in ids if i not in in_lib]
+    if missing:
+        raise LayoutError(f"not in the App Library: {', '.join(missing)}")
+    start = 1 if keep_first_page and lay.pages else 0
+    before = swipes(lay, opens)
+    brought: list[dict[str, Any]] = []
+    for i in sorted(dict.fromkeys(ids), key=lambda i: -opens.get(in_lib[i].bundle_id or i, 0)):
+        k = next((k for k in range(start, len(lay.pages))
+                  if sum(n.slots for n in lay.pages[k]) + in_lib[i].slots <= lay.page_slots
+                  and not lay.place(lay.pages[k] + [in_lib[i]])[1]), None)
+        if k is None:
+            lay.pages.append([])
+            k = len(lay.pages) - 1
+        lay.move(i, f"page:{k + 1}")
+        brought.append({"id": i, "name": in_lib[i].name, "page": k + 1, "opens": opens.get(in_lib[i].bundle_id or i, 0)})
+    return {"brought_back": brought, "swipes_before": before, "swipes_after": swipes(lay, opens), "pages": len(lay.pages)}
+
+
 def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", fill_dock: bool = False,
                      keep_first_page: bool = False, keep: list[str] | None = None, threshold: int = 0,
                      counts: dict[str, int] | None = None, free_folders: bool = False,
-                     reach: str | None = None, count_with: dict[str, int] | None = None) -> dict[str, Any]:
+                     reach: str | None = None, count_with: dict[str, int] | None = None,
+                     bring: list[str] | None = None) -> dict[str, Any]:
     """Rebuild the pages for the fewest swipes. The most-opened apps and folders fill page 1,
     then page 2, and so on, so half-empty pages merge and pages that empty out are removed; a
     page is added only when the icons don't fit. Widgets stay on their pages. Items pinned in
@@ -652,6 +698,7 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
     counts: what threshold is measured in, {bundle id: n}; defaults to opens (see measure()).
     free_folders: take the most-opened apps out of their folders, saving the tap to open one.
     reach: 'left', 'right' or 'either': on each page the most-used icons go where a thumb lands.
+    bring: ids of apps in the App Library to put on the Home Screen, ranked in with the rest.
     """
     reach = _reach(reach)
     if unused not in ("keep", "library"):
@@ -663,6 +710,18 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
     start = 1 if keep_first_page and lay.pages else 0
     held = lay.hold(start)          # pinned items step aside, and come back exactly where they were
     shaped = _shapes(lay, lay.pages[start:], {k - start: v for k, v in held["over"].items()})
+    brought: list[str] = []
+    if bring:
+        if lay.library is None:
+            raise LayoutError("this device interface doesn't expose the App Library")
+        in_lib = {n.id: n for n in lay.library}
+        missing = [i for i in bring if i not in in_lib]
+        if missing:
+            raise LayoutError(f"not in the App Library: {', '.join(missing)}")
+        lay.pages.append([])                 # a page of their own; the rebuild below ranks them in
+        for i in dict.fromkeys(bring):
+            brought.append(in_lib[i].name)
+            lay.move(i, f"page:{len(lay.pages)}")
     freed = free_top_apps(lay, opens, start) if free_folders else []
     _sort_folders(lay, opens)
     for h in held["items"]:          # a pinned folder still gets its most-used apps on its first page
@@ -702,4 +761,4 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
             "pages_before": pages_before, "pages_after": len(lay.pages),
             "folder_taps_before": taps_before, "folder_taps_after": folder_taps(lay, est),
             "to_app_library": [n.name for n in to_library], "added_to_dock": docked,
-            "taken_out_of_folders": freed}
+            "taken_out_of_folders": freed, "brought_back": brought}

@@ -30,7 +30,8 @@ and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usag
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
 adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout, delete_layout;
 other_devices and copy_layout_from_device arrange this device like another of the user's devices.
-time_of_day shows how use splits into work hours, mornings and evenings, and weekends (Screen Time
+used_but_not_on_home_screen lists well-used apps that are only in the App Library;
+bring_back_from_library puts them on a page. time_of_day shows how use splits into work hours, mornings and evenings, and weekends (Screen Time
 only); the optimizers take when='work'|'home'|'weekend' to rank by one part, and focus_pages builds
 pages per part of the week for the user to attach to Focus modes in Settings.
 usage_trends, optimize_check and cleanup_suggestions only report.
@@ -513,7 +514,7 @@ def protect_apps(ids: list[str], protect: bool = True) -> dict[str, Any]:
 async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
                            keep_first_page: bool = False, keep: list[str] | None = None,
                            threshold: int = 0, free_folders: bool = False, thumb: str = "off",
-                           when: str = "all") -> dict[str, Any]:
+                           when: str = "all", bring_back: list[str] | None = None) -> dict[str, Any]:
     """Total Efficiency: rebuild the pages for the fewest swipes. The most-used apps and folders
     fill page 1, then page 2, and so on, so half-empty pages merge and pages that empty out are
     removed; a page is added only when the icons don't fit. Widgets stay on their pages.
@@ -525,7 +526,8 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
     folders, which saves the tap to open the folder. Protected apps (protect_apps) always stay.
     thumb='right', 'left' or 'either' puts each page's most-used icons where that thumb lands.
     when='work', 'home' or 'weekend' ranks by use in that part of the week (see time_of_day).
-    Returns swipes, folder taps and page counts before and after."""
+    bring_back: ids of App Library apps to put on the Home Screen and rank in with the rest (see
+    used_but_not_on_home_screen). Returns swipes, folder taps and page counts before and after."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
@@ -538,7 +540,40 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
         return {"ok": False, "error": str(e)}
     return _edit(lambda lay: usage.total_efficiency(lay, rank, unused, fill_dock, keep_first_page, keep_ids,
                                                     threshold, counts, free_folders, thumb,
-                                                    None if rank is opens else opens))
+                                                    None if rank is opens else opens, bring_back))
+
+
+@mcp.tool()
+async def used_but_not_on_home_screen() -> dict[str, Any]:
+    """Apps that are only in the App Library but get used, most-used first. `a_lot` marks the ones
+    opened at least as often as the typical app on the Home Screen (`bar` is that number). The
+    `unit` is 'opens' (Screen Time) or 'days' seen (device reports). Changes nothing. Show the
+    list to the user, then pass the ids they want to bring_back_from_library, or to
+    total_efficiency's `bring_back` to have them ranked into place."""
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    s = session()
+    lay = s.require()
+    if lay.library is None:
+        return {"ok": False, "error": "this device interface doesn't expose the App Library"}
+    counts, unit = usage.measure(s.usage)
+    found = usage.library_usage(lay, opens)
+    return {"ok": True, "unit": unit, "bar": found["bar"],
+            "apps": [{"id": n.id, "name": n.name, "count": counts.get(n.bundle_id or n.id, 0), "a_lot": a}
+                     for n, _, a in found["apps"]]}
+
+
+@mcp.tool()
+async def bring_back_from_library(ids: list[str] | None = None, keep_first_page: bool = True) -> dict[str, Any]:
+    """Put App Library apps onto the Home Screen: `ids`, or with none the ones used a lot (see
+    used_but_not_on_home_screen). Each goes on the earliest page with a free spot (after page 1
+    unless keep_first_page=False); a new last page is added if there is no room. Nothing already
+    on the Home Screen moves. Follow with optimize_by_usage to rank them into place."""
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    return _edit(lambda lay: usage.bring_back(lay, opens, ids, keep_first_page))
 
 
 async def _timed(days: int = 30) -> str | None:

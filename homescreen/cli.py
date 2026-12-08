@@ -74,7 +74,10 @@ async def arrange(s, args: argparse.Namespace) -> int:
             counts, _ = usage.measure(u)
             r = s.edit(lambda lay: usage.total_efficiency(
                 lay, rank, "library" if args.unused_to_library else "keep", args.fill_dock, args.keep_first_page,
-                s.protected(), args.threshold, counts, args.free_folders, args.thumb, real))
+                s.protected(), args.threshold, counts, args.free_folders, args.thumb, real,
+                [n.id for n, _, a in usage.library_usage(lay, opens)["apps"] if a] if args.bring_back else None))
+            if r["brought_back"]:
+                print(f"brought back from the App Library: {', '.join(r['brought_back'])}")
             if r["to_app_library"]:
                 print(f"to the App Library: {', '.join(r['to_app_library'])}")
             if r["taken_out_of_folders"]:
@@ -82,6 +85,22 @@ async def arrange(s, args: argparse.Namespace) -> int:
             if r["added_to_dock"]:
                 print(f"added to the dock: {r['added_to_dock']}")
         print(f"estimated swipes over {u['days']} days: {r['swipes_before']} -> {r['swipes_after']}")
+    elif cmd == "bring":
+        u = await _usage(s, args.usage)
+        found = usage.library_usage(s.require(), u["opens"])
+        counts, unit = usage.measure(u)
+        if not args.ids or args.list:
+            for n, _, a in found["apps"]:
+                print(f"{counts.get(n.bundle_id or n.id, 0):6d} {unit}  {'*' if a else ' '} {n.name}  ({n.id})")
+            print(f"{len(found['apps'])} apps in the App Library have recorded use; * marks the ones used a lot.")
+            if args.list:
+                return 0
+        r = s.edit(lambda lay: usage.bring_back(lay, u["opens"], args.ids or None, not args.all_pages))
+        if not r["brought_back"]:
+            print("Nothing in the App Library is used a lot.")
+            return 0
+        for x in r["brought_back"]:
+            print(f"{x['name']} -> page {x['page']}")
     elif cmd == "sort":
         keep = not args.all_pages
         if args.by == "alpha":
@@ -128,7 +147,7 @@ async def arrange(s, args: argparse.Namespace) -> int:
     return 0
 
 
-ARRANGE = ("optimize", "efficiency", "sort", "group", "tidy", "times", "focus")
+ARRANGE = ("optimize", "efficiency", "bring", "sort", "group", "tidy", "times", "focus")
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -345,6 +364,13 @@ def main() -> None:
             o.add_argument("--threshold", type=int, default=0, help="unused means used at most this many times")
             o.add_argument("--fill-dock", action="store_true", help="put the most-used apps into free dock spots")
             o.add_argument("--free-folders", action="store_true", help="take the most-used apps out of their folders")
+            o.add_argument("--bring-back", action="store_true",
+                           help="also bring apps you use a lot back from the App Library")
+    br = sub.add_parser("bring", help="put apps you use a lot, but keep only in the App Library, back on a page")
+    br.add_argument("ids", nargs="*", help="bundle ids to bring back (default: the ones used a lot)")
+    br.add_argument("--list", action="store_true", help="only list the App Library apps that get used")
+    br.add_argument("--all-pages", action="store_true", help="page 1 may take them too (left alone by default)")
+    br.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
     so = sub.add_parser("sort", help="sort the pages A-Z or by icon color, or the apps inside every folder")
     so.add_argument("by", choices=["alpha", "color", "folders"])
     so.add_argument("--all-pages", action="store_true", help="include page 1 (left alone by default)")

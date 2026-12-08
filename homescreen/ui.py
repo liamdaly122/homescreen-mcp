@@ -248,6 +248,17 @@ async def post_plan(request: Request) -> Response:
                 out.append(d)
             return JSONResponse({"items": out, "unit": unit, "days": s.usage.get("days"),
                                  "protected": len(s.protected()), "view": view()})
+        if kind == "library":        # apps only in the App Library that get used
+            opens = await _ensure_usage(s)
+            counts, unit = usage.measure(s.usage)
+            found = usage.library_usage(lay, opens)
+            out = []
+            for n, _, a_lot in found["apps"]:
+                d = _item(n, lay)
+                d["count"], d["a_lot"] = counts.get(n.bundle_id or n.id, 0), a_lot
+                out.append(d)
+            return JSONResponse({"items": out, "unit": unit, "days": s.usage.get("days"),
+                                 "has_library": lay.library is not None, "view": view()})
         if kind == "focus":          # how use splits across the week, and which apps go where
             await _ensure_hours(s)
             start = 1 if keep and lay.pages else 0
@@ -402,7 +413,13 @@ async def post_op(request: Request) -> Response:
                 s.edit(lambda lay: usage.total_efficiency(
                     lay, rank, args.get("unused", "keep"), bool(args.get("fill_dock")),
                     args.get("keep_first_page", False), keep_ids, int(args.get("threshold", 0)), counts,
-                    bool(args.get("free_folders")), reach, real))
+                    bool(args.get("free_folders")), reach, real, [str(i) for i in args.get("bring") or []]))
+        elif name == "bring_back":
+            opens = await _ensure_usage(s)
+            ids = args.get("ids")
+            report = s.edit(lambda lay: usage.bring_back(lay, opens, None if ids is None else [str(i) for i in ids],
+                                                         bool(args.get("keep_first_page", True))))
+            return JSONResponse({**view(), "report": report})
         elif name == "focus_pages":
             await _ensure_hours(s)
             reach = args.get("reach", s.settings().get("reach", "off"))

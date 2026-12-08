@@ -442,3 +442,108 @@ def test_the_claude_desktop_extension_builds(tmp_path):
     assert m["server"]["mcp_config"]["args"][0] == "${__dirname}/server/homescreen-mcp.sh"
     assert {t["name"] for t in m["tools"]} == {t.name for t in run(server.mcp.list_tools())}
     assert all(t["description"] and "\n" not in t["description"] for t in m["tools"])
+
+
+# ---- used a lot, but only in the App Library ------------------------------------------------
+
+def test_apps_used_a_lot_but_only_in_the_app_library_come_back():
+    a, lib = _apps("a", 30), _apps("lib", 6)
+    lay = Layout([[a[0]], a[1:25], [mkwidget("W", "small"), *a[25:30]]], library=lib)
+    opens = {f"com.t.a{i}": 10 + i for i in range(20)}                       # the typical app: about 20 opens
+    opens |= {"com.t.lib0": 500, "com.t.lib1": 20, "com.t.lib2": 3, "com.t.lib3": 1}
+    found = usage.library_usage(lay, opens)
+    assert found["bar"] == 20
+    assert [(n.name, c, lot) for n, c, lot in found["apps"]] == [("LIB0", 500, True), ("LIB1", 20, True), ("LIB2", 3, False), ("LIB3", 1, False)]
+    on_before = [[n.id for n in p] for p in lay.pages]
+    r = usage.bring_back(lay, opens)
+    assert [x["name"] for x in r["brought_back"]] == ["LIB0", "LIB1"] and lay.validate() == []
+    assert [n.id for n in lay.pages[0]] == on_before[0]                       # page 1 left alone (and it is full)
+    assert [n.id for n in lay.pages[1]] == on_before[1] + ["com.t.lib0", "com.t.lib1"]
+    assert sorted(n.name for n in lay.library) == ["LIB2", "LIB3", "LIB4", "LIB5"]
+    assert r["swipes_after"] < r["swipes_before"]
+    # chosen ids, onto page 1 when it has room, and a new page when nothing has
+    lay = Layout([[], a[:23], a[23:30]], library=lib)
+    r = usage.bring_back(lay, opens, ["com.t.lib3", "com.t.lib0"], keep_first_page=False)
+    assert [(x["name"], x["page"]) for x in r["brought_back"]] == [("LIB0", 1), ("LIB3", 2)]
+    lay = Layout([[], a[:24]], library=lib)
+    r = usage.bring_back(lay, opens, ["com.t.lib2"])
+    assert len(lay.pages) == 2 and [n.name for n in lay.pages[1]] == ["LIB2"] and lay.validate() == []
+    with pytest.raises(LayoutError):
+        usage.bring_back(lay, opens, ["com.t.a1"])                            # not in the App Library
+    with pytest.raises(LayoutError):
+        usage.bring_back(Layout([[], a[:4]]), opens)                          # no App Library on this interface
+    assert usage.library_usage(Layout([[], a[:4]]), opens) == {"bar": 0, "apps": []}
+    assert usage.bring_back(Layout([[], a[:4]], library=lib[4:]), opens)["brought_back"] == []
+    # Total Efficiency ranks them in: the most-used app of all ends up first on page 1
+    lay = Layout([[], a[:24], a[24:30]], library=lib)
+    r = usage.total_efficiency(lay, opens, bring=["com.t.lib0", "com.t.lib2"])
+    assert r["brought_back"] == ["LIB0", "LIB2"] and lay.validate() == []
+    assert lay.pages[0][0].id == "com.t.lib0" and "com.t.lib2" in {n.id for p in lay.pages for n in p}
+    with pytest.raises(LayoutError):
+        usage.total_efficiency(lay, opens, bring=["com.t.nope"])
+    # pinned items and widgets stay put through it
+    lay = Layout([[], [mkwidget("W", "medium"), *a[:10]], a[10:20]], library=lib)
+    lay.locked = {"com.t.a12"}
+    where = lay.positions()["com.t.a12"]
+    usage.total_efficiency(lay, opens, bring=["com.t.lib0"])
+    assert lay.positions()["com.t.a12"] == where and lay.pages[0][0].kind == "widget" and lay.validate() == []
+
+
+def test_bringing_apps_back_through_the_editor_the_assistant_and_the_terminal(tmp_path, monkeypatch, capsys):
+    import importlib
+    from starlette.testclient import TestClient
+    a, lib = _apps("a", 30), _apps("lib", 4)
+    src = tmp_path / "phone.plist"
+    src.write_bytes(plistlib.dumps({"buttonBar": [], "iconLists": [a[:24], a[24:]], "ignored": lib}))
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(src))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    import homescreen.config as config
+    import homescreen.server as server
+    import homescreen.ui as ui
+    importlib.reload(config)
+    importlib.reload(ui)
+    importlib.reload(server)
+    c = TestClient(ui.app, base_url="http://127.0.0.1")
+    h = {"X-Token": ui.TOKEN}
+    op = lambda op_, **args: c.post("/api/op", json={"op": op_, "args": args}, headers=h)   # noqa: E731
+    c.post("/api/read", json={}, headers=h)
+    s = config.session()
+    opens = {f"com.t.a{i}": 10 + i for i in range(20)} | {"com.t.lib0": 400, "com.t.lib1": 2}
+    s.usage = {"ok": True, "source": "mac", "days": 30, "opens": opens}
+    plan = c.post("/api/plan", json={"kind": "library"}, headers=h).json()
+    assert [(it["name"], it["count"], it["a_lot"]) for it in plan["items"]] == [("LIB0", 400, True), ("LIB1", 2, False)]
+    r = op("bring_back", ids=["com.t.lib0"]).json()
+    assert r["report"]["brought_back"][0]["page"] == 2 and r["pages"][1][-1]["name"] == "LIB0" and r["diff"]["problems"] == []
+    assert len(r["library"]) == 3
+    op("undo")
+    assert op("bring_back", ids=["com.t.a1"]).status_code == 400
+    r = op("total_efficiency", bring=["com.t.lib0"]).json()
+    assert r["pages"][0][0]["name"] == "LIB0"
+    op("undo")
+    # the assistant
+    found = run(server.used_but_not_on_home_screen())
+    assert found["ok"] and found["bar"] == 20 and [x["name"] for x in found["apps"] if x["a_lot"]] == ["LIB0"]
+    r = run(server.bring_back_from_library())
+    assert r["ok"] and [x["name"] for x in r["brought_back"]] == ["LIB0"] and r["problems"] == []
+    server.undo()
+    r = run(server.total_efficiency(bring_back=["com.t.lib0", "com.t.lib1"]))
+    assert r["ok"] and r["brought_back"] == ["LIB0", "LIB1"]
+    server.undo()
+    assert run(server.bring_back_from_library(["nope"]))["ok"] is False
+    # the terminal
+    from homescreen import cli
+    monkeypatch.setattr(cli, "_usage", lambda s_, *a_, **k_: _ready(s_, opens))
+    go = lambda *argv: _cli(monkeypatch, capsys, tmp_path, *argv)   # noqa: E731
+    code, out = go("bring", "--list")
+    assert code == 0 and "* LIB0" in out.out and "Draft changed" not in out.out
+    code, out = go("bring")
+    assert code == 0 and "LIB0 -> page 2" in out.out and "Draft changed" in out.out
+    go("reset")
+    code, out = go("efficiency", "--bring-back")
+    assert code == 0 and "brought back from the App Library: LIB0" in out.out
+
+
+async def _ready(s, opens):
+    s.require()
+    s.usage = {"ok": True, "source": "mac", "days": 30, "opens": opens}
+    return s.usage

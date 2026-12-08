@@ -984,7 +984,7 @@ def test_mcp_move_many_and_the_prompts_an_agent_is_likely_to_get(dict_phone, tmp
     assert {"move_many", "sort_alphabetically", "group_by_type", "sort_by_color", "optimize_by_usage", "total_efficiency",
             "create_folder", "rename_folder", "delete_folder", "dissolve_folder", "list_backups", "restore",
             "undo", "redo", "render_preview", "diff"} <= names
-    assert len(names) == 56
+    assert len(names) == 58
     s = config.session()
     lay = s.require()
     leaves = lambda: sorted(s.require().leaf_ids())

@@ -1234,6 +1234,7 @@ async function organize(name) {
   const keep = $("#keep-first").checked;
   if (name === "total_efficiency") return totalEfficiency();
   if (name === "focus_pages") return focusPages(keep);
+  if (name === "bring_back") return bringBack(keep);
   if (name === "group_types") return groupIntoFolders("types", keep);
   if (name === "group_categories") {
     const ok = await confirmBox("Group by App Store category",
@@ -1248,6 +1249,43 @@ async function organize(name) {
   }[name];
   if (step) return organizeStep(step[0], step[1], () => op(name, step[2]));
   return op(name, {});
+}
+
+// Apps that are used but only live in the App Library. Lists them (the ones used a lot ticked)
+// and returns the ids to bring back, [] when there are none, or null if cancelled.
+async function pickFromLibrary(action) {
+  if (V.library === null) { toast(`This ${D()} doesn't share its App Library, so there is nothing to bring back`); return []; }
+  let plan;
+  try {
+    plan = await withBusy("Checking the App Library…", () => api("/api/plan", { kind: "library" }));
+  } catch (e) { toast(e.message, "error"); return null; }
+  if (plan.view) setView(plan.view);
+  if (!plan.items.length) { toast("No app that is only in your App Library has recorded use", "ok"); return []; }
+  const lots = plan.items.filter((it) => it.a_lot).length;
+  for (const it of plan.items) it.unticked = !it.a_lot;
+  return pickApps({
+    title: lots ? `${lots} app${lots === 1 ? "" : "s"} you use a lot ${lots === 1 ? "is" : "are"} not on your Home Screen` : "Used, but not on your Home Screen",
+    intro: `These apps are only in your App Library, yet you use them. The ones you use at least as much as a typical app on your Home Screen are ticked. Ticked apps go onto a page.`,
+    items: plan.items, action, unit: plan.unit });
+}
+
+async function bringBack(keep) {
+  const ids = await pickFromLibrary("Put them on a page");
+  if (!ids || !ids.length) return false;
+  let report = null;
+  const kept = await organizeStep("Bring back", "Bringing them back…", async () => {
+    try {
+      const v = await api("/api/op", { op: "bring_back", args: { ids, keep_first_page: keep } });
+      report = v.report;
+      setView(v);
+      return true;
+    } catch (e) { toast(e.message, "error"); return false; }
+  });
+  if (kept && report) {
+    const pages = [...new Set(report.brought_back.map((x) => x.page))].sort((a, b) => a - b);
+    toast(`${report.brought_back.length} app${report.brought_back.length === 1 ? "" : "s"} now on page${pages.length === 1 ? "" : "s"} ${pages.join(", ")}. Run Optimize to rank ${report.brought_back.length === 1 ? "it" : "them"} into place.`, "ok");
+  }
+  return kept;
 }
 
 // Pages for Focus modes: show how use splits across the week, arrange the pages by it, then say
@@ -1329,7 +1367,7 @@ async function pickApps({ title, intro, items, action, unit, footer }) {
     const row = el("label", "pick-row");
     const c = el("input");
     c.type = "checkbox";
-    c.checked = true;
+    c.checked = !it.unticked;
     c.onchange = () => upd();
     const kids = (it.pages || []).flat();
     row.append(c, iconImg(kids[0] || it), el("span", "n", it.name),
@@ -1385,6 +1423,7 @@ async function totalEfficiency() {
     p.append(`${V.protected} app${V.protected === 1 ? " is" : "s are"} always kept on your Home Screen. `, clr);
     body.appendChild(p);
   }
+  const back = check("Bring back apps I use a lot from the App Library (you choose which)", V.library === null || !V.library.length);
   const free = check("Take my most-used apps out of folders, so they open with one tap");
   const dock = check("Fill free dock spots with my most-used apps", V.dock.length >= G().dock);
   const first = check("Leave page 1 alone");
@@ -1424,6 +1463,11 @@ async function totalEfficiency() {
     } else {
       toast(threshold ? "No app on your pages is used that little" : "Every app on your pages has some recorded use", "ok");
     }
+  }
+  if (back.checked) {
+    const ids = await pickFromLibrary("Continue");
+    if (ids === null) return;
+    if (ids.length) args.bring = ids;
   }
   return organizeStep("Total Efficiency", "Rebuilding your pages…", () => op("total_efficiency", args));
 }
@@ -1866,6 +1910,7 @@ function openHelp(start) {
       ["Optimize", "Moves your most-used apps to the earliest pages. Your pages keep their shape."],
       ["Total Efficiency", "Rebuilds the pages around your usage, merging or removing pages."],
       ["Favour my thumb", "Choose the hand you hold the phone in. Optimize and Total Efficiency then put each page's most-used apps on the bottom rows, on that side. No page gains or loses an icon."],
+      ["Bring back apps I use a lot", "Lists apps you open often that are only in the App Library, and puts the ones you tick on a page. Total Efficiency can do the same and rank them into place."],
       ["Rank by use during", "Optimize and Total Efficiency can rank apps by one part of your week: work hours, mornings and evenings, or weekends. Arrange for one, save it as a layout, and switch when you like. Needs Screen Time from this Mac."],
       ["Pages for Focus modes", "Groups apps onto pages by when you use them. You then choose which pages each Focus shows, in Settings on the device."],
       ["Group into folders", "Builds folders such as Social, Games and Finance. You can edit them first."],
