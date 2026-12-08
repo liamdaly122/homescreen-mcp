@@ -1,18 +1,21 @@
 name: tests
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
-    # The tests need no Mac. Linux runners start at once; one Mac job stays to catch anything
-    # platform-specific, and a missing Mac runner no longer fails the rest.
-    runs-on: ${{ matrix.os }}
+    # The tests need no Mac, and Linux runners start at once. GitHub's Mac runners are often
+    # busy and a job that waits too long for one is cancelled, which marked good commits as
+    # failed. The release workflow still runs the tests on a Mac before it builds the app.
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
-        include:
-          - os: macos-latest
-            python: "3.12"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
