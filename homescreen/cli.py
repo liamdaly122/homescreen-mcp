@@ -85,6 +85,29 @@ async def arrange(s, args: argparse.Namespace) -> int:
             if r["added_to_dock"]:
                 print(f"added to the dock: {r['added_to_dock']}")
         print(f"estimated swipes over {u['days']} days: {r['swipes_before']} -> {r['swipes_after']}")
+    elif cmd == "widgets":
+        from . import widgets
+        s.require()
+        try:
+            await _usage(s, args.usage)
+        except LayoutError:
+            pass
+        r = widgets.suggest(s.require(), s.usage)
+        mark = {"keep": "keep ", "check": "check", "drop": "drop "}
+        print("Widgets on the Home Screen now:")
+        for w in r["current"]:
+            print(f"  {mark[w['verdict']]}  {w['name']} ({w['size']}, page {w['page']}): {w['why']}")
+        if not r["current"]:
+            print("  none")
+        print("\nWorth adding" + (" (by how much you use each app):" if r["ranked_by"] == "usage" else " (no usage data, so by position):"))
+        for i in r["ideas"]:
+            print(f"  {i['name']}: {i['widget']}, {i['size']}. {i['why']} {i['where']}")
+        if not r["ideas"]:
+            print("  nothing stands out")
+        if r["stack"]:
+            print(f"\nSmart Stack: {', '.join(r['stack']['names'])}. {r['stack']['why']}")
+        print(f"\n{r['how']}\n{r['note']}")
+        return 0
     elif cmd == "bring":
         u = await _usage(s, args.usage)
         found = usage.library_usage(s.require(), u["opens"])
@@ -147,7 +170,7 @@ async def arrange(s, args: argparse.Namespace) -> int:
     return 0
 
 
-ARRANGE = ("optimize", "efficiency", "bring", "sort", "group", "tidy", "times", "focus")
+ARRANGE = ("optimize", "efficiency", "widgets", "bring", "sort", "group", "tidy", "times", "focus")
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -366,6 +389,8 @@ def main() -> None:
             o.add_argument("--free-folders", action="store_true", help="take the most-used apps out of their folders")
             o.add_argument("--bring-back", action="store_true",
                            help="also bring apps you use a lot back from the App Library")
+    wi = sub.add_parser("widgets", help="which widgets earn their space and which would be worth adding (advice only)")
+    wi.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
     br = sub.add_parser("bring", help="put apps you use a lot, but keep only in the App Library, back on a page")
     br.add_argument("ids", nargs="*", help="bundle ids to bring back (default: the ones used a lot)")
     br.add_argument("--list", action="store_true", help="only list the App Library apps that get used")

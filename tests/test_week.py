@@ -586,3 +586,96 @@ def test_apply_takes_on_app_library_changes_and_explains_any_other(tmp_path):
     write(pages, [x for x in now["ignored"] if x["bundleIdentifier"] != "com.t.fresh"])
     with pytest.raises(LayoutError, match="removed from the iPhone but placed in your draft: Fresh"):
         run(s2.apply(s2.require().token()))
+
+
+# ---- widget ideas ----------------------------------------------------------------------------
+
+def _w(bundle, size, name=None):
+    return {"iconType": "custom", "gridSize": size, "displayName": name or bundle.split(".")[-1],
+            "elements": [{"containerBundleIdentifier": bundle, "kind": "k"}], "uniqueIdentifier": f"W-{bundle}-{size}"}
+
+
+def test_widget_ideas_flag_wasted_widgets_and_suggest_ones_for_the_most_used_apps():
+    from homescreen import widgets
+    named = {"net.whatsapp.WhatsApp": "WhatsApp", "com.microsoft.Office.Outlook": "Outlook", "com.anthropic.claude": "Claude",
+             "com.google.Maps": "Google Maps", "uk.co.bbc.news": "BBC News", "com.reddit.Reddit": "Reddit",
+             "com.apple.mobileslideshow": "Photos", "com.apple.weather": "Weather", "com.apple.reminders": "Reminders"}
+    apps = {b: mkapp(b, n) for b, n in named.items()}
+    filler = _apps("f", 12)
+    page1 = [_w("com.apple.mobilecal", "small", "Calendar"), _w("com.apple.mobiletimer", "small", "Clock"),
+             apps["com.google.Maps"], apps["com.microsoft.Office.Outlook"], apps["uk.co.bbc.news"], *filler]
+    page2 = [mkfolder("News", [apps["com.reddit.Reddit"], apps["com.apple.mobileslideshow"]]),
+             _w("com.apple.weather", "medium", "Weather"), {**_w("com.x.vpn", "small", "VPN")}]
+    lay = Layout([[apps["net.whatsapp.WhatsApp"], apps["com.anthropic.claude"]], page1, page2],
+                 library=[apps["com.apple.reminders"], apps["com.apple.weather"]])
+    before = lay.to_state()
+    opens = {"net.whatsapp.WhatsApp": 483, "com.microsoft.Office.Outlook": 232, "com.anthropic.claude": 246,
+             "com.google.Maps": 72, "uk.co.bbc.news": 92, "com.reddit.Reddit": 66, "com.apple.mobileslideshow": 95,
+             "com.apple.weather": 40, "com.apple.reminders": 30}
+    r = widgets.suggest(lay, {"ok": True, "source": "mac", "days": 30, "opens": opens})
+    assert lay.to_state() == before                                        # advice only
+    cur = {w["name"]: w for w in r["current"]}
+    assert cur["Clock"]["verdict"] == "drop" and "status bar" in cur["Clock"]["why"]
+    assert cur["Calendar"]["verdict"] == "check" and cur["Calendar"]["switch_to"] == "Up Next"
+    assert cur["Weather"]["verdict"] == "keep"
+    assert cur["VPN"]["verdict"] == "check" and "No recorded use" in cur["VPN"]["why"]   # unknown app, never opened
+    assert r["freed_slots"] == 4 and r["ranked_by"] == "usage"
+    names = [i["name"] for i in r["ideas"]]
+    # ranked by use; a glance widget counts double a launcher one; WhatsApp has no widget; Weather already has one
+    assert names == ["Outlook", "Claude", "BBC News", "Google Maps", "Reddit", "Photos"]
+    assert "WhatsApp" not in names and "Weather" not in names
+    top = r["ideas"][0]
+    assert top["replaces"] == cur["Clock"]["id"] and top["size"] == "small" and top["page"] == 1
+    assert "232 times" in top["why"] and "in place of the Clock widget" in top["where"]
+    assert cur["Clock"]["replace_with"] == "Outlook"
+    assert r["ideas"][1]["size"] == "medium" and r["ideas"][1]["slots"] == 8             # second best gets its best size
+    assert all(i["where"] for i in r["ideas"]) and all(i["size"] in i["sizes"] for i in r["ideas"])
+    assert r["stack"] and len(r["stack"]["names"]) >= 2 and "Smart Stack" in r["stack"]["why"]
+    # usage counted in days reads as days
+    r = widgets.suggest(lay, {"ok": True, "source": "device", "days": 12, "opens": opens, "days_seen": {b: 9 for b in opens}})
+    assert "on 9 of the last 12 days" in r["ideas"][0]["why"]
+    # no usage: ideas follow the first screen, and no counts are claimed
+    r = widgets.suggest(lay, None)
+    assert r["ranked_by"] == "position" and [i["name"] for i in r["ideas"]] == ["Claude", "Google Maps", "Outlook", "BBC News"]
+    assert all(i["count"] is None and "times" not in i["why"] for i in r["ideas"])
+    # a Smart Stack is left alone; a page with no widgets and nothing known gives nothing
+    stack = {"iconType": "custom", "gridSize": "small", "displayName": "Stack", "uniqueIdentifier": "S1",
+             "elements": [{"containerBundleIdentifier": "com.apple.mobiletimer"}, {"containerBundleIdentifier": "com.apple.weather"}]}
+    r = widgets.suggest(Layout([[], [stack, *_apps("z", 3)]], library=[]), None)
+    assert r["current"][0]["verdict"] == "keep" and r["current"][0]["stack"] and r["ideas"] == [] and r["stack"] is None
+    # every catalog entry is usable
+    for b, (name, kind, shows, sizes, best, glance) in widgets.CATALOG.items():
+        assert name and kind and shows and best in sizes and set(sizes) <= set(widgets.SLOTS) and isinstance(glance, bool), b
+
+
+def test_widget_ideas_through_the_editor_the_assistant_and_the_terminal(tmp_path, monkeypatch, capsys):
+    import importlib
+    from starlette.testclient import TestClient
+    out = mkapp("com.microsoft.Office.Outlook", "Outlook")
+    src = tmp_path / "phone.plist"
+    src.write_bytes(plistlib.dumps({"buttonBar": [], "ignored": [],
+                                    "iconLists": [[_w("com.apple.mobiletimer", "small", "Clock"), out, *_apps("a", 6)]]}))
+    monkeypatch.setenv("HOMESCREEN_FIXTURE", str(src))
+    monkeypatch.setenv("HOMESCREEN_DATA", str(tmp_path / "data"))
+    import homescreen.config as config
+    import homescreen.server as server
+    import homescreen.ui as ui
+    importlib.reload(config)
+    importlib.reload(ui)
+    importlib.reload(server)
+    c = TestClient(ui.app, base_url="http://127.0.0.1")
+    h = {"X-Token": ui.TOKEN}
+    c.post("/api/read", json={}, headers=h)
+    s = config.session()
+    opens = {"com.microsoft.Office.Outlook": 200} | {f"com.t.a{i}": 5 for i in range(6)}
+    s.usage = {"ok": True, "source": "mac", "days": 30, "opens": opens}
+    r = c.post("/api/plan", json={"kind": "widgets"}, headers=h).json()
+    assert r["current"][0]["verdict"] == "drop" and r["ideas"][0]["name"] == "Outlook" and r["ideas"][0]["replaces"]
+    assert r["view"]["diff"]["items_moved"] == 0
+    a = run(server.widget_ideas())
+    assert a["ok"] and a["ideas"][0]["widget"] == "Calendar or Mail" and "Add Widget" in a["how"]
+    from homescreen import cli
+    monkeypatch.setattr(cli, "_usage", lambda s_, *a_, **k_: _ready(s_, opens))
+    code, text = _cli(monkeypatch, capsys, tmp_path, "widgets")
+    assert code == 0 and "drop   Clock" in text.out and "Outlook: Calendar or Mail, small" in text.out
+    assert "Draft changed" not in text.out

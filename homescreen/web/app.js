@@ -497,7 +497,10 @@ function renderUsage() {
   const cl = el("button", null, "Clean-up ideas");
   cl.title = "Apps with no recorded use and the storage they take. Nothing is removed.";
   cl.onclick = () => showCleanup().catch((e) => toast(e.message, "error"));
-  more.append(tr, cl);
+  const wi = el("button", null, "Widget ideas");
+  wi.title = "Which widgets earn their space, and which would be worth adding. Advice only.";
+  wi.onclick = () => showWidgetIdeas();
+  more.append(tr, cl, wi);
   box.appendChild(more);
   const sub = el("div", "usage-sub");
   const tog = el("label", "check badges-toggle");
@@ -1936,6 +1939,98 @@ async function showTrends() {
 
 const fmtBytes = (b) => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b > 0 ? `${Math.max(1, Math.round(b / 1e3))} KB` : "";
 
+// Widget ideas. Homescreen can't add, remove or resize a widget (iOS gives a Mac no way to), so
+// this is advice: what each widget on screen is worth, what would be worth adding for the apps
+// used most, and a picture of the page with those changes made.
+async function showWidgetIdeas() {
+  let r;
+  try {
+    r = await withBusy("Looking at your widgets…", () => api("/api/plan", { kind: "widgets" }));
+  } catch (e) { return toast(e.message, "error"); }
+  if (r.view) setView(r.view);
+  const body = el("div", "wid");
+  body.appendChild(el("p", null, `This is advice only. Homescreen can move the widgets you have, but only the ${D()} can add, remove or resize one. `
+    + (r.ranked_by === "usage" ? "Ideas are ranked by how much you use each app." : "There is no usage data yet, so ideas follow what is on your first screen.")));
+  const chip = (text, cls) => el("span", "wid-chip " + (cls || ""), text);
+  const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+  const appIcon = (id, name, cls) => iconImg({ icon: id, name }, cls || "tile");
+
+  // the pages that would change, drawn with the changes made
+  const byId = new Map(r.current.map((w) => [w.id, w]));
+  const swaps = new Map(r.ideas.filter((i) => i.replaces).map((i) => [i.replaces, i]));
+  const pages = [...new Set(r.current.filter((w) => w.verdict !== "keep").map((w) => w.page))].sort((a, b) => a - b);
+  if (pages.length) {
+    const row = el("div", "wid-pages");
+    const { cols, rows } = G();
+    for (const n of pages) {
+      const card = el("div", "wid-page");
+      card.appendChild(el("div", "wid-page-name", `Page ${n}, with these changes`));
+      const grid = el("div", "wid-grid");
+      grid.style.setProperty("--cols", cols);
+      grid.style.setProperty("--rows", rows);
+      for (const it of V.pages[n - 1] || []) {
+        if (!it.pos) continue;
+        const [rr, cc, w, h] = it.pos;
+        let cell;
+        const rev = byId.get(it.id), idea = swaps.get(it.id);
+        if (it.kind !== "widget") {
+          cell = it.kind === "folder" ? el("div", "wid-icon folder") : appIcon(it.icon, it.name, "wid-icon");
+        } else if (idea) {
+          cell = el("div", "wid-w new");
+          cell.append(appIcon(idea.app, idea.name, "wid-wicon"), el("b", null, idea.name), el("small", null, `${idea.widget} · ${cap(idea.size)}`),
+            el("em", null, `in place of ${rev.name}`));
+        } else {
+          cell = el("div", "wid-w " + (rev ? rev.verdict : "keep"));
+          cell.append(appIcon(it.icon, it.name, "wid-wicon"), el("b", null, it.name));
+          if (rev && rev.verdict === "drop") cell.appendChild(el("em", null, "remove: frees " + rev.slots + " spots"));
+          if (rev && rev.verdict === "check") cell.appendChild(el("em", null, rev.switch_to ? `switch to ${rev.switch_to}` : "worth a look"));
+        }
+        cell.style.gridRow = `${rr + 1} / span ${h}`;
+        cell.style.gridColumn = `${cc + 1} / span ${w}`;
+        grid.appendChild(cell);
+      }
+      card.appendChild(grid);
+      row.appendChild(card);
+    }
+    body.appendChild(row);
+  }
+
+  body.appendChild(el("h4", null, "The widgets you have"));
+  const cur = el("div", "wid-list");
+  if (!r.current.length) cur.appendChild(el("p", "note", "No widgets on your Home Screen."));
+  const label = { keep: "Keep", check: "Worth a look", drop: "Wasted space" };
+  for (const w of r.current) {
+    const li = el("div", "wid-row");
+    const text = el("div", "wid-text");
+    const head = el("div", "wid-head");
+    head.append(el("b", null, w.name), chip(`${cap(w.size)} · page ${w.page}`), chip(label[w.verdict], w.verdict));
+    text.append(head, el("span", null, w.why + (w.replace_with ? ` ${w.replace_with} could go here instead.` : "")));
+    li.append(appIcon(w.apps[0], w.name), text);
+    cur.appendChild(li);
+  }
+  body.appendChild(cur);
+
+  body.appendChild(el("h4", null, "Worth adding"));
+  const add = el("div", "wid-list");
+  if (!r.ideas.length) add.appendChild(el("p", "note", r.ranked_by === "usage"
+    ? "None of your most-used apps is on the list of apps known to have a widget, apart from the ones you already have."
+    : "Read your usage first (the App usage panel) for ideas based on what you open most."));
+  for (const i of r.ideas) {
+    const li = el("div", "wid-row");
+    const text = el("div", "wid-text");
+    const head = el("div", "wid-head");
+    head.append(el("b", null, i.name), chip(`${i.widget} · ${cap(i.size)}`, "new"));
+    text.append(head, el("span", null, i.why), el("span", "wid-where", i.where));
+    li.append(appIcon(i.app, i.name), text);
+    add.appendChild(li);
+  }
+  body.appendChild(add);
+  if (r.stack) body.appendChild(el("p", "wid-stack", `Smart Stack: ${r.stack.names.join(", ")}. ${r.stack.why}`));
+  body.appendChild(el("p", "note", r.how));
+  body.appendChild(el("p", "note", r.note));
+  return modal({ title: "Widget ideas", body, wide: true, noEnter: true, actions: [{ label: "Close", primary: true, value: () => null }] });
+}
+
 // Apps with no recorded use, largest first. Only a list: nothing is removed from here.
 async function showCleanup() {
   const r = await withBusy("Adding up what each app takes…", () => api("/api/cleanup", {}));
@@ -2030,6 +2125,7 @@ function openHelp(start) {
       ["Swipes", "An estimate of the page swipes your layout costs you."],
       ["Trends", "Apps you use more or less, and your swipes over time."],
       ["Clean-up ideas", "Apps you don't use and the storage they take. Nothing is removed."],
+      ["Widget ideas", "Says which widgets earn their space and which would be worth adding for the apps you use most, with a picture of the page. Advice only: widgets are added and removed on the device."],
     ]],
     ["apply", "Save and apply", "You decide when a draft becomes real.", [
       ["Preview", "Every page before and after, side by side."],
@@ -2096,6 +2192,7 @@ function openHelp(start) {
   modal({ title: "Help", body, noEnter: true, actions: [{ label: "Done", primary: true, value: () => null }] });
   $("#modal .modal-card").classList.add("help-card");
 }
+$("#widgets-btn").onclick = () => { $("#more-menu").hidden = true; if (V && V.loaded) showWidgetIdeas(); else toast("Read your device first"); };
 $("#help").onclick = () => openHelp("basics");
 $("#settings-btn").onclick = () => openHelp("settings");
 $("#tour-btn").onclick = () => window.Tour.welcome();

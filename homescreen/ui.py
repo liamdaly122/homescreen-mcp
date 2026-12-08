@@ -248,6 +248,13 @@ async def post_plan(request: Request) -> Response:
                 out.append(d)
             return JSONResponse({"items": out, "unit": unit, "days": s.usage.get("days"),
                                  "protected": len(s.protected()), "view": view()})
+        if kind == "widgets":        # advice only: which widgets earn their space, and which to add
+            from . import widgets
+            try:
+                await _ensure_usage(s)
+            except LayoutError:
+                pass                     # no usage: ideas are ranked by where apps sit instead
+            return JSONResponse({**widgets.suggest(lay, s.usage), "view": view()})
         if kind == "library":        # apps only in the App Library that get used
             opens = await _ensure_usage(s)
             counts, unit = usage.measure(s.usage)

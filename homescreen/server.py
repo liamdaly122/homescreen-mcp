@@ -30,7 +30,8 @@ and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usag
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
 adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout, delete_layout;
 other_devices and copy_layout_from_device arrange this device like another of the user's devices.
-used_but_not_on_home_screen lists well-used apps that are only in the App Library;
+widget_ideas says which widgets waste space and which would be worth adding (advice only:
+widgets can't be added from a Mac). used_but_not_on_home_screen lists well-used apps that are only in the App Library;
 bring_back_from_library puts them on a page. time_of_day shows how use splits into work hours, mornings and evenings, and weekends (Screen Time
 only); the optimizers take when='work'|'home'|'weekend' to rank by one part, and focus_pages builds
 pages per part of the week for the user to attach to Focus modes in Settings.
@@ -541,6 +542,26 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
     return _edit(lambda lay: usage.total_efficiency(lay, rank, unused, fill_dock, keep_first_page, keep_ids,
                                                     threshold, counts, free_folders, thumb,
                                                     None if rank is opens else opens, bring_back))
+
+
+@mcp.tool()
+async def widget_ideas() -> dict[str, Any]:
+    """Advice on widgets, from the widgets on the Home Screen and how much each app is used.
+    `current`: every widget with a verdict: 'keep', 'check' or 'drop' (a clock repeats the status
+    bar; a small Calendar date repeats the Calendar icon) and why. `ideas`: widgets worth adding
+    for the most-used apps, each with the widget to choose, a size, why, and where it could go
+    (in place of a dropped widget when one fits). `stack`: ideas that could share one spot as a
+    Smart Stack. Changes nothing, and nothing can: iOS gives no way to add, remove or resize a
+    widget from a Mac. Tell the user what to do on the device (`how`), then read_phone again and
+    arrange around the new widgets. Which apps offer widgets comes from a built-in list."""
+    from . import widgets
+    s = session()
+    try:
+        lay = s.require()
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    await _opens()               # best effort: without usage the ideas are ranked by position
+    return {"ok": True, **widgets.suggest(lay, s.usage)}
 
 
 @mcp.tool()
