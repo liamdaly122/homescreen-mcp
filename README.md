@@ -28,13 +28,15 @@ This is a fork of [kats1123/homescreen-mcp](https://github.com/kats1123/homescre
 
 Everything here is in the **Organize** menu. Each action shows your pages before and after, and Cancel leaves the draft as it was.
 
-<img alt="The Organize menu: Optimize, Total Efficiency, folders by type and sorts" src="docs/organize.png">
+<img alt="The Organize menu: check-up, Optimize, Total Efficiency, One page and folders, with more arrangers and the preferences one step in" src="docs/organize.png" width="340">
+
+The menu keeps the five things most people want up front. Sorts, rows, Focus pages and tidy-up are under *More ways to arrange*, and the settings every arrangement follows are under *Preferences*.
 
 - **Optimize: fewer swipes.** Moves your most-used apps and folders onto the earliest pages, and your most-used apps onto each folder's first page. Your pages keep their shape: the same number of pages, with the same number of icons on each.
 - **Total Efficiency.** Rebuilds the pages around your usage. Your most-used apps fill page 1, then page 2, and so on, so half-empty pages merge and empty pages are removed. Optionally it sends apps you barely use to the App Library (you choose what counts as barely used, and tick the ones to keep), takes your most-used apps out of their folders so they open with one tap, and fills free dock spots with your top apps.
 - **Folders by type.** Files loose apps into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call. You can rename a proposed folder, leave one out or move an app to another folder before anything changes, and your corrections are remembered for next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
 - **Sorts:** by color, A to Z, and A to Z inside folders.
-- **Favour my thumb.** Choose *Right hand*, *Left hand* or *Either hand* in the Organize menu. Optimize and Total Efficiency then put the most-used apps on each page in the bottom rows, on the side you hold the phone. Apps stay on the same pages, so the swipe count is the same. Widgets and pinned items do not move.
+- **Favour my thumb.** Choose *Right hand*, *Left hand* or *Either hand* under *Organize › Preferences*. Optimize and Total Efficiency then put the most-used apps on each page in the bottom rows, on the side you hold the phone. Apps stay on the same pages, so the swipe count is the same. Widgets and pinned items do not move.
 - **Layout check-up.** Looks at your layout against published advice and says what it would change: too many pages, your most-used apps out of thumb's reach, distracting apps on your first screen, apps you use that are only in the App Library, widgets that waste space. Each point says where it comes from (your own usage, a study, expert opinion or a rule of thumb) and has a button that does it.
 - **Keep the top rows empty.** On a page with room, the icons sit in the bottom rows and the gap is at the top, where a thumb does not reach. With *Favour my thumb* on as well, the most-used app lands in the bottom corner. Based on Steven Hoober's observation of about 1,300 people: half used the phone with one hand.
 - **Tools first.** Keeps apps built to hold your attention (feeds, video, games, shopping, news) off page 1 and out of the dock, however much you use them, so opening one is a choice. You choose which apps count. This is the Center for Humane Technology's advice; the evidence that it cuts use is anecdotal.
@@ -276,12 +278,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.8.0
+git tag v1.8.1
 ```
 ```bash
-git push origin v1.8.0
+git push origin v1.8.1
 ```
-The workflow runs the tests, builds `Homescreen-1.8.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.8.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.8.1.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.8.1` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

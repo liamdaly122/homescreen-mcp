@@ -680,7 +680,7 @@ body.placing #dock:hover, body.placing #bank:hover { box-shadow: 0 0 0 2px var(-
 
 /* time of day and Focus pages */
 .menu-row select:disabled { opacity: .5; }
-#when { max-width: 150px; }
+#when { max-width: 128px; }
 .wk-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
 .wk-slot { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
 .wk-slot b { display: block; }
@@ -795,3 +795,20 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .rows-list b { flex: none; width: 150px; }
 .rows-list span { color: var(--muted); min-width: 0; }
 @media (prefers-reduced-motion: reduce) { input.switch, input.switch::after { transition: none; } }
+
+/* ---- Organize menu: a short main list, with "more" and "preferences" one step in ---- */
+.menu.rich { min-width: 318px; width: 318px; }
+.menu-view { display: flex; flex-direction: column; gap: 1px; }
+.menu-view[hidden] { display: none; }
+.menu-view:not([hidden]) { animation: view-in .16s ease-out both; }
+@keyframes view-in { from { opacity: 0; transform: translateX(6px); } }
+.menu.rich .menu-nav, .menu.rich .menu-back { flex-direction: row; align-items: center; gap: 8px; }
+.menu.rich .menu-nav > span { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.menu.rich .menu-nav i, .menu.rich .menu-back i { font-style: normal; color: var(--muted); font-size: 17px; line-height: 1; }
+.menu.rich .menu-back { color: var(--fg); padding: 7px 8px; margin-bottom: 2px; border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; }
+.menu-hint { margin: 6px 12px 2px; color: var(--muted); font-size: 12px; }
+.menu-view .menu-row { padding: 8px 12px; }
+.menu-view .menu-row small { font-size: 11.5px; }
+#prefs-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { .menu-view:not([hidden]) { animation: none; } }
+.menu-view .menu-row select { max-width: 128px; }

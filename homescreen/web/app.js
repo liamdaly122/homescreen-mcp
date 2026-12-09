@@ -593,15 +593,16 @@ function renderSelection() {
   if (document.activeElement !== $("#reach")) $("#reach").value = (V.settings && V.settings.reach) || "off";
   $("#top-free").checked = !!(V.settings && V.settings.top_free) && V.gaps_ok !== false;
   $("#top-free").disabled = V.gaps_ok === false;
-  $("#top-free-note").textContent = V.gaps_ok === false ? `This ${D()}'s software has no gaps on the Home Screen, so this isn't available.`
-    : "On a page with room, icons sit at the bottom and the gap is at the top, where a thumb doesn't reach.";
+  $("#top-free-note").textContent = V.gaps_ok === false ? `Not available: this ${D()}'s software has no gaps.`
+    : "On a page with room, the gap goes at the top.";
   $("#tools-first").checked = !!(V.settings && V.settings.tools_first);
   // times of day come with Screen Time only
   const untimed = V.usage && V.usage.ok && !V.usage.hours;
   $("#when").disabled = !!untimed;
   if (document.activeElement !== $("#when")) $("#when").value = untimed ? "all" : (V.settings && V.settings.when) || "all";
-  $("#when-note").textContent = untimed ? "Needs Screen Time from this Mac. Usage read from the device has no times of day."
-    : "Arrange for one part of your week, then save it as a layout.";
+  $("#when-note").textContent = untimed ? "Needs Screen Time from this Mac."
+    : "One part of your week, in place of all of it.";
+  prefsSummary();
   const can = lockable();
   $("#sel-lock").hidden = !can.length;
   $("#sel-lock").textContent = can.length && can.every((it) => it.locked) ? "Unpin" : "Pin in place";
@@ -1507,7 +1508,7 @@ async function showCheckup() {
     fill_from_bottom: ["Move icons down", () => styleStep("Top rows empty", "Moving icons down…", "fill_from_bottom", { keep_first_page: false })],
     bring_back: ["Bring them back…", () => bringBack(keep)],
     widgets: ["Widget ideas…", () => showWidgetIdeas()],
-    reach: ["Choose a hand", () => { $("#organize-menu").hidden = false; $("#reach").focus(); toast("Choose the hand you hold the phone in"); }],
+    reach: ["Choose a hand", () => { organizeView("org-prefs"); $("#organize-menu").hidden = false; $("#reach").focus(); toast("Choose the hand you hold the phone in"); }],
   };
   const basis = { measured: "Your usage", observed: "Observed", advice: "Expert advice", rule: "Rule of thumb" };
   const body = el("div");
@@ -2410,15 +2411,36 @@ $("#compare").onclick = () => review(false);
 $("#backups-btn").onclick = () => showBackups().catch((e) => toast(e.message, "error"));
 $("#layouts-btn").onclick = () => showLayouts().catch((e) => toast(e.message, "error"));
 $("#update-pill").onclick = () => showUpdate();
-$("#organize-btn").onclick = (e) => { e.stopPropagation(); $("#organize-menu").hidden = !$("#organize-menu").hidden; };
+// The Organize menu has three views: the main list, "more ways to arrange" and "preferences".
+function organizeView(id) {
+  for (const v of document.querySelectorAll("#organize-menu .menu-view")) v.hidden = v.id !== id;
+  $("#organize-menu").scrollTop = 0;
+}
+// What is switched on, in a few words, under "Preferences" in the main list.
+function prefsSummary() {
+  const st = (V && V.settings) || {};
+  const bits = [$("#keep-first").checked && "Page 1 left alone",
+    st.reach && st.reach !== "off" && (st.reach === "either" ? "Either thumb" : st.reach === "right" ? "Right thumb" : "Left thumb"),
+    st.top_free && "Top rows empty", st.tools_first && "Tools first",
+    st.when && st.when !== "all" && ({ work: "Work hours", home: "Mornings and evenings", weekend: "Weekends" })[st.when]].filter(Boolean);
+  $("#prefs-summary").textContent = bits.length ? bits.join(" · ") : "Nothing switched on.";
+}
+window.organizeView = organizeView;      // the tour opens the menu too
+document.querySelectorAll("#organize-menu [data-go]").forEach((b) => { b.onclick = (e) => { e.stopPropagation(); organizeView(b.dataset.go); }; });
+$("#organize-btn").onclick = (e) => {
+  e.stopPropagation();
+  organizeView("org-main");
+  $("#organize-menu").hidden = !$("#organize-menu").hidden;
+};
 document.querySelectorAll("#organize-menu [data-op]").forEach((b) => { b.onclick = () => organize(b.dataset.op); });
 document.addEventListener("click", (e) => {
-  if (!$("#organize-menu").contains(e.target)) $("#organize-menu").hidden = true;
+  if (!$("#organize-menu").contains(e.target) && !$("#organize-menu").hidden) { $("#organize-menu").hidden = true; organizeView("org-main"); }
   if (!$("#more-menu").contains(e.target)) $("#more-menu").hidden = true;
   if (!$("#device-menu").contains(e.target)) $("#device-menu").hidden = true;
 });
 $("#keep-first").checked = localStorage.getItem("hs.keepFirst") !== "0";
-$("#keep-first").onchange = (e) => { try { localStorage.setItem("hs.keepFirst", e.target.checked ? "1" : "0"); } catch (_) {} };
+$("#keep-first").onchange = (e) => { try { localStorage.setItem("hs.keepFirst", e.target.checked ? "1" : "0"); } catch (_) {} prefsSummary(); };
+$("#keep-first").closest(".menu-row").onclick = (e) => e.stopPropagation();
 $("#search").oninput = (e) => { query = e.target.value.trim().toLowerCase(); render(); };
 $("#sel-folder").onclick = newFolderFromSelection;
 $("#sel-library").onclick = selectionToLibrary;
