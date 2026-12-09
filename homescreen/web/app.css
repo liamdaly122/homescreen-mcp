@@ -831,3 +831,31 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .te-more .note { margin: 8px 2px 0; }
 .usage-actions.more button { flex: 1; }
 #usage .gain { margin-bottom: 12px; }
+
+/* ---- quiet motion around the board ---- */
+.toast.leaving { animation: toast-out .18s ease-in both; }
+@keyframes toast-out { to { opacity: 0; transform: translate(-50%, -6px); } }
+.modal.leaving { animation: fade-out .14s ease-in both; pointer-events: none; }
+.modal.leaving .modal-card { animation: pop-out .14s ease-in both; }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-out { to { opacity: 0; transform: translateY(6px) scale(.985); } }
+#nudge:not([hidden]) { animation: nudge-in .3s cubic-bezier(.22,.9,.3,1) both; }
+@keyframes nudge-in { from { opacity: 0; transform: translateY(-8px); } }
+#library-panel:not([hidden]) { animation: panel-in .32s cubic-bezier(.22,.9,.3,1) both; }
+@keyframes panel-in { from { opacity: 0; transform: translateX(12px); } }
+.empty:not([hidden]) .empty-card { animation: pop-in .3s cubic-bezier(.3,1.25,.4,1) both; }
+.hbar u { animation: bar-in .45s cubic-bezier(.22,.9,.3,1) both; transform-origin: left; }
+@keyframes bar-in { from { transform: scaleX(.4); opacity: .4; } }
+.page-head .slots { transition: color .2s; }
+.add-page { transition: border-color .15s, color .15s, background .15s, transform .15s; }
+.add-page:hover { transform: scale(1.01); }
+.add-page.drop-zone { transform: scale(1.02); }
+.lib-row .tile, .top li .tile { transition: transform .15s; }
+.lib-row:hover .tile { transform: scale(1.06); }
+.gain { transition: background .25s, color .25s; }
+@media (prefers-reduced-motion: reduce) {
+  .toast.leaving, .modal.leaving, .modal.leaving .modal-card, #nudge:not([hidden]), #library-panel:not([hidden]),
+  .empty:not([hidden]) .empty-card, .hbar u { animation: none; }
+  .add-page, .lib-row .tile, .top li .tile { transition: none; }
+  .add-page:hover, .add-page.drop-zone, .lib-row:hover .tile { transform: none; }
+}

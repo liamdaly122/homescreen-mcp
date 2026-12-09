@@ -127,7 +127,12 @@ function toast(msg, kind = "") {
   t.className = "toast " + kind;
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, kind === "error" ? 6000 : 3000);
+  clearTimeout(toast.out);
+  toast.timer = setTimeout(() => {
+    if (calm.matches) { t.hidden = true; return; }
+    t.classList.add("leaving");                       // fades out, then goes
+    toast.out = setTimeout(() => { t.hidden = true; t.classList.remove("leaving"); }, 180);
+  }, kind === "error" ? 6000 : 3000);
 }
 
 function modal({ title, body, actions, wide, noEnter }) {
@@ -141,7 +146,16 @@ function modal({ title, body, actions, wide, noEnter }) {
     else if (body) b.appendChild(body);
     const a = $("#modal-actions");
     a.replaceChildren();
-    const close = (v) => { $("#modal").hidden = true; document.removeEventListener("keydown", onKey); resolve(v); };
+    const close = (v) => {
+      document.removeEventListener("keydown", onKey);
+      const m = $("#modal");
+      if (calm.matches) m.hidden = true;
+      else {
+        m.classList.add("leaving");
+        modal.out = setTimeout(() => { m.hidden = true; m.classList.remove("leaving"); }, 140);
+      }
+      resolve(v);
+    };
     const onKey = (e) => {
       if (e.key === "Escape") close(null);
       if (e.key === "Enter" && !noEnter && !e.target.matches("textarea, select")) {
@@ -155,6 +169,12 @@ function modal({ title, body, actions, wide, noEnter }) {
       a.appendChild(btn);
     }
     document.addEventListener("keydown", onKey);
+    clearTimeout(modal.out);
+    if ($("#modal").classList.contains("leaving")) {      // one dialog straight after another: let this one arrive too
+      $("#modal").classList.remove("leaving");
+      $("#modal").hidden = true;
+      void $("#modal").offsetWidth;
+    }
     $("#modal").hidden = false;
     const inp = wide || noEnter ? null : b.querySelector("input");
     (inp || a.querySelector(".primary") || a.lastChild).focus();
@@ -195,7 +215,9 @@ function setView(v) {
 // where it is now. It measures what is on screen, so a redraw in the middle of a glide carries
 // on from there. Skipped when the system asks for less motion.
 const calm = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
-const MOVERS = "#dock [data-id], #pages [data-id], #bank [data-id], #folder-pages [data-id]";
+const MOVERS = "#dock [data-id], #pages [data-id], #bank [data-id], #folder-pages [data-id], #library [data-id]";
+const EASE = "cubic-bezier(.22,.9,.3,1)";
+let pagesShown = -1;          // page cards on screen after the last redraw (-1: nothing drawn yet)
 
 function measure() {
   const at = new Map();
@@ -205,6 +227,24 @@ function measure() {
     if (r.width) at.set(n.dataset.id, r);
   }
   return at;
+}
+
+// Page cards: the ones that are new rise into place, and on the first draw of a layout the dock
+// and the pages arrive one after another.
+function arrive(first) {
+  const cards = [...document.querySelectorAll("#pages .page")];
+  const had = pagesShown;
+  pagesShown = cards.length;
+  if (calm.matches || document.hidden) return;
+  if (first) {
+    const parts = [$(".dock-row") || $("#dock"), ...cards, $(".bank-row")].filter(Boolean);
+    parts.forEach((n, i) => n.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }],
+      { duration: 320, delay: Math.min(i, 6) * 45, easing: EASE, fill: "backwards" }));
+    return;
+  }
+  if (had >= 0 && cards.length > had) {
+    for (const n of cards.slice(had)) n.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: EASE });
+  }
 }
 
 function glide(was) {
@@ -223,16 +263,19 @@ function glide(was) {
     if (!seen && !(b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw)) continue;   // never in view
     const far = Math.min(1, Math.hypot(dx, dy) / 900);
     n.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 2 }, { transform: "none", zIndex: 2 }],
-      { duration: 240 + 140 * far, easing: "cubic-bezier(.22,.9,.3,1)" });
+      { duration: 240 + 140 * far, easing: EASE });
   }
 }
 
 function render() {
   const was = measure();
+  const shown = !$("#board").hidden;
   drawing++;
   turn++;
   try { draw(); } finally { drawing--; }
-  glide(was);
+  if ($("#board").hidden) { pagesShown = -1; return; }
+  arrive(!shown);                 // the board has just appeared: a layout was read or a device chosen
+  if (shown) glide(was);
 }
 
 // Selecting something changes no positions, so only the highlight and the selection bar are
@@ -446,6 +489,20 @@ function renderBank() {
   $("#bank-count").textContent = V.bank.length ? String(V.bank.length) : "";
 }
 
+// A number that changed counts from the old value to the new one, so the eye catches it.
+function countTo(node, from, to) {
+  if (calm.matches || from === undefined || from === to || document.hidden) return;
+  cancelAnimationFrame(countTo.raf);
+  const t0 = performance.now(), ms = 420;
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+    if (!node.isConnected) return;
+    node.textContent = Math.round(from + (to - from) * e).toLocaleString();
+    if (k < 1) countTo.raf = requestAnimationFrame(step);
+  };
+  countTo.raf = requestAnimationFrame(step);
+}
+
 function renderUsage() {
   const box = $("#usage");
   box.replaceChildren(el("h2", null, "App usage"));
@@ -470,7 +527,10 @@ function renderUsage() {
   box.appendChild(head);
   const pct = u.original ? Math.round((1 - u.now / u.original) * 100) : 0;
   const hero = el("div", "usage-hero");
-  hero.append(el("b", null, u.now.toLocaleString()), el("span", null, "estimated swipes with this draft"));
+  const big = el("b", null, u.now.toLocaleString());
+  hero.append(big, el("span", null, "estimated swipes with this draft"));
+  countTo(big, renderUsage.last, u.now);
+  renderUsage.last = u.now;
   box.appendChild(hero);
   box.appendChild(el("div", "gain" + (pct < 0 ? " worse" : pct === 0 ? " same" : ""),
     pct > 0 ? `${pct}% fewer than on the ${D()}` : pct < 0 ? `${-pct}% more than on the ${D()}` : `Same as on the ${D()}`));
