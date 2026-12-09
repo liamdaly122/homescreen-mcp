@@ -812,3 +812,22 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 #prefs-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: reduce) { .menu-view:not([hidden]) { animation: none; } }
 .menu-view .menu-row select { max-width: 128px; }
+
+/* ---- Total Efficiency: two choices, the rest folded away ---- */
+.te-list { display: grid; gap: 2px; margin: 6px 0; }
+.te-row { display: flex; align-items: center; gap: 14px; padding: 9px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.te-list .te-row:last-of-type { border-bottom: 0; }
+.te-row > span { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.te-row small { color: var(--muted); font-size: 12px; }
+.te-row select { width: auto; flex: none; }
+.te-row.off { opacity: .5; }
+.te-row input.switch:disabled + *, .te-row:has(input:disabled) > span { opacity: .55; }
+#modal-body .te-row input.switch { width: 38px; }
+.te-more { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 4px; }
+.te-more summary { cursor: pointer; padding: 8px 2px; font-weight: 600; color: var(--accent); list-style: none; }
+.te-more summary::-webkit-details-marker { display: none; }
+.te-more summary::before { content: "›"; display: inline-block; margin-right: 8px; transition: transform .15s; }
+.te-more[open] summary::before { transform: rotate(90deg); }
+.te-more .note { margin: 8px 2px 0; }
+.usage-actions.more button { flex: 1; }
+#usage .gain { margin-bottom: 12px; }

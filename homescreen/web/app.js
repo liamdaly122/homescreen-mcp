@@ -474,19 +474,21 @@ function renderUsage() {
   box.appendChild(hero);
   box.appendChild(el("div", "gain" + (pct < 0 ? " worse" : pct === 0 ? " same" : ""),
     pct > 0 ? `${pct}% fewer than on the ${D()}` : pct < 0 ? `${-pct}% more than on the ${D()}` : `Same as on the ${D()}`));
-  const max = Math.max(u.original, u.now, 1);
-  const bars = el("div", "hbars");
-  for (const [label, val, cls] of [["On " + D(), u.original, ""], ["This draft", u.now, "now"]]) {
-    const row = el("div", "hbar " + cls);
-    const track = el("i");
-    track.appendChild(el("u")).style.width = `${Math.max(2, (val / max) * 100)}%`;
-    row.append(el("span", null, label), track, el("b", null, val.toLocaleString()));
-    bars.appendChild(row);
+  // the comparison only appears once the draft differs from the device: until then it says nothing
+  if (u.now !== u.original) {
+    const max = Math.max(u.original, u.now, 1);
+    const bars = el("div", "hbars");
+    for (const [label, val, cls] of [["On " + D(), u.original, ""], ["This draft", u.now, "now"]]) {
+      const row = el("div", "hbar " + cls);
+      const track = el("i");
+      track.appendChild(el("u")).style.width = `${Math.max(2, (val / max) * 100)}%`;
+      row.append(el("span", null, label), track, el("b", null, val.toLocaleString()));
+      bars.appendChild(row);
+    }
+    box.appendChild(bars);
   }
-  box.appendChild(bars);
-  if (u.taps_original || u.taps_now) {
-    const t = el("p", "note taps", u.taps_original === u.taps_now ? `Folder taps: ${u.taps_now.toLocaleString()}`
-      : `Folder taps: ${u.taps_original.toLocaleString()} → ${u.taps_now.toLocaleString()}`);
+  if (u.taps_original !== u.taps_now) {
+    const t = el("p", "note taps", `Folder taps: ${u.taps_original.toLocaleString()} → ${u.taps_now.toLocaleString()}`);
     t.title = "The extra tap each time you open a folder to reach an app. Total Efficiency can take your most-used apps out of their folders.";
     box.appendChild(t);
   }
@@ -497,10 +499,7 @@ function renderUsage() {
   const cl = el("button", null, "Clean-up ideas");
   cl.title = "Apps with no recorded use and the storage they take. Nothing is removed.";
   cl.onclick = () => showCleanup().catch((e) => toast(e.message, "error"));
-  const wi = el("button", null, "Widget ideas");
-  wi.title = "Which widgets earn their space, and which would be worth adding. Advice only.";
-  wi.onclick = () => showWidgetIdeas();
-  more.append(tr, cl, wi);
+  more.append(tr, cl);
   box.appendChild(more);
   const sub = el("div", "usage-sub");
   const tog = el("label", "check badges-toggle");
@@ -1361,6 +1360,7 @@ async function organize(name) {
   const keep = $("#keep-first").checked;
   if (name === "total_efficiency") return totalEfficiency();
   if (name === "checkup") return showCheckup();
+  if (name === "widgets") return showWidgetIdeas();
   if (name === "one_page") return onePage();
   if (name === "folder_page") return folderPage();
   if (name === "themed_rows") return themedRows(keep);
@@ -1680,45 +1680,71 @@ async function pickApps({ title, intro, items, action, unit, footer }) {
 // Total Efficiency rebuilds the pages, so it asks first, lets you choose which unused apps
 // leave the Home Screen, and shows the result before keeping it.
 async function totalEfficiency() {
-  const body = el("div");
-  body.appendChild(el("p", null, "Rebuilds your pages around how much you use each app (up to the last 30 days). Your most-used apps and folders fill page 1, then page 2, and so on. Half-empty pages merge, pages that empty out are removed, and a page is added only if the icons don't fit. Widgets stay on their pages."));
-  const check = (text, disabled) => {
-    const l = el("label", "opt");
+  // Two choices up front, the rest under "More options". What you chose last time is kept.
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("hs.te") || "{}"); } catch (_) {}
+  const body = el("div", "te");
+  body.appendChild(el("p", null, "Rebuilds your pages around what you use: most-used first, half-empty pages merged, empty ones removed. You'll see before and after, and can cancel."));
+  const sw = (box, title, hint, key, disabled) => {
+    const l = el("label", "te-row");
     const c = el("input");
     c.type = "checkbox";
+    c.className = "switch";
     c.disabled = !!disabled;
-    l.append(c, el("span", null, text));
-    body.appendChild(l);
+    c.checked = !disabled && !!saved[key];
+    const text = el("span");
+    text.append(el("b", null, title));
+    if (hint) text.append(el("small", null, hint));
+    l.append(text, c);
+    box.appendChild(l);
     return c;
   };
-  const lib = check("Send apps I barely use to the App Library (you choose which on the next step)", V.library === null);
+  const main = el("div", "te-list");
+  body.appendChild(main);
+  const noLib = V.library === null;
+  const lib = sw(main, "Send apps I barely use to the App Library", noLib ? `This ${D()} doesn't share its App Library.` : "You choose which, on the next step.", "lib", noLib);
+  const first = sw(main, "Leave page 1 alone", "", "first");
+  const more = el("details", "te-more");
+  more.appendChild(el("summary", null, "More options"));
+  const extra = el("div", "te-list");
+  more.appendChild(extra);
   const unit = V.usage && V.usage.ok ? V.usage.unit : null;
-  const row = el("label", "opt sub");
+  const row = el("label", "te-row");
   const thr = el("select");
   const word = (n) => n === 0 ? "never used"
     : unit === "days" ? `used on ${n} day${n === 1 ? "" : "s"} or fewer`
     : unit === "opens" ? `opened ${n} time${n === 1 ? "" : "s"} or fewer` : `used ${n} time${n === 1 ? "" : "s"} or fewer`;
   for (const n of [0, 1, 2, 3, 5, 10]) { const o = el("option", null, word(n)); o.value = n; thr.appendChild(o); }
-  thr.disabled = true;
-  lib.onchange = () => { thr.disabled = !lib.checked; };
-  row.append(el("span", null, "Count an app as barely used when it was"), thr);
-  body.appendChild(row);
+  thr.value = String(saved.threshold || 0);
+  const rt = el("span");
+  rt.append(el("b", null, "Barely used means"));
+  row.append(rt, thr);
+  extra.appendChild(row);
+  const sync = () => { thr.disabled = !lib.checked; row.classList.toggle("off", !lib.checked); };
+  lib.onchange = sync;
+  sync();
+  const back = sw(extra, "Bring back apps I use a lot", "From the App Library. You choose which.", "back", noLib || !V.library.length);
+  const free = sw(extra, "Take my most-used apps out of folders", "So they open with one tap.", "free");
+  const dock = sw(extra, "Fill free dock spots", "With your most-used apps.", "dock", V.dock.length >= G().dock);
   if (V.protected) {
-    const p = el("p", "sub note");
+    const p = el("p", "note");
     const clr = el("button", "link", "Forget them");
     clr.onclick = async () => { if (await op("clear_protected")) p.remove(); };
     p.append(`${V.protected} app${V.protected === 1 ? " is" : "s are"} always kept on your Home Screen. `, clr);
-    body.appendChild(p);
+    extra.appendChild(p);
   }
-  const back = check("Bring back apps I use a lot from the App Library (you choose which)", V.library === null || !V.library.length);
-  const free = check("Take my most-used apps out of folders, so they open with one tap");
-  const dock = check("Fill free dock spots with my most-used apps", V.dock.length >= G().dock);
-  const first = check("Leave page 1 alone");
-  body.appendChild(el("p", null, "You'll see every page before and after, and can cancel."));
+  more.open = back.checked || free.checked || dock.checked || thr.value !== "0";   // show what is switched on
+  body.appendChild(more);
   const go = await modal({ title: "Total Efficiency", body, actions: [
     { label: "Cancel", value: () => false },
     { label: "Continue", primary: true, value: () => true },
   ] });
+  if (go) {
+    try {
+      localStorage.setItem("hs.te", JSON.stringify({ lib: lib.checked, first: first.checked, back: back.checked, free: free.checked,
+        dock: dock.checked, threshold: Number(thr.value) }));
+    } catch (_) {}
+  }
   if (!go) return;
   const threshold = Number(thr.value);
   const args = { unused: "keep", fill_dock: dock.checked, keep_first_page: first.checked, free_folders: free.checked, threshold };
@@ -2393,11 +2419,8 @@ function openHelp(start) {
   modal({ title: "Help", body, noEnter: true, actions: [{ label: "Done", primary: true, value: () => null }] });
   $("#modal .modal-card").classList.add("help-card");
 }
-$("#widgets-btn").onclick = () => { $("#more-menu").hidden = true; if (V && V.loaded) showWidgetIdeas(); else toast("Read your device first"); };
 $("#help").onclick = () => openHelp("basics");
 $("#settings-btn").onclick = () => openHelp("settings");
-$("#tour-btn").onclick = () => window.Tour.welcome();
-$("#update-btn").onclick = () => checkForUpdate(false);
 $("#more-btn").onclick = (e) => { e.stopPropagation(); $("#more-menu").hidden = !$("#more-menu").hidden; };
 $("#more-menu").addEventListener("click", () => { $("#more-menu").hidden = true; });
 $("#read-empty").onclick = readDevice;

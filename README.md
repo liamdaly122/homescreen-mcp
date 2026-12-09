@@ -83,7 +83,7 @@ The menu keeps the five things most people want up front. Sorts, rows, Focus pag
 
 ### And the rest
 
-- **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
+- **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Settings*.
 - **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
 - **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
 - **AI assistant (MCP):** 65 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).

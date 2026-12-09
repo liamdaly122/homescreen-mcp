@@ -224,7 +224,7 @@ window.Tour = (() => {
       body: "Each iPhone or iPad keeps its own draft, backups and saved layouts. Open this menu to switch between them. Turn on Wi-Fi here once while the cable is plugged in, and after that you can read and apply without it." });
     s.push({ target: () => [$("#more-btn"), $("#more-menu")], side: "left",
       title: "Everything else is in here",
-      body: "Backups of every layout you have applied, Reset, Help, Settings, the update check and this tour.",
+      body: "Backups of every layout you have applied, Reset, Help and Settings. The update check and this tour are in Settings.",
       enter: () => { $("#more-menu").hidden = false; },
       leave: () => { $("#more-menu").hidden = true; } });
     s.push({ target: () => [$("#compare"), $("#review")], side: "top",
