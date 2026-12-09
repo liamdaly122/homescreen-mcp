@@ -20,6 +20,23 @@ TYPES = ["Social", "Messaging", "Entertainment", "Music", "Photo & Video", "Game
          "Work", "Finance", "Shopping", "Food & Drink", "Travel", "Navigation", "Health & Fitness",
          "News", "Reading", "Education", "Weather", "Sports", "Lifestyle", "Utilities", "Developer"]
 
+# Folder names by what you do, for people who think "I want to listen to something" rather than
+# "where is Music". Several types can share a verb, and their apps then share a folder.
+VERBS = {"Social": "Share", "Messaging": "Talk", "Entertainment": "Watch", "Music": "Listen",
+         "Photo & Video": "Create", "Games": "Play", "Productivity": "Do", "Work": "Work", "Finance": "Pay",
+         "Shopping": "Shop", "Food & Drink": "Eat", "Travel": "Travel", "Navigation": "Go",
+         "Health & Fitness": "Move", "News": "Read", "Reading": "Read", "Education": "Learn",
+         "Weather": "Check", "Sports": "Follow", "Lifestyle": "Live", "Utilities": "Use", "Developer": "Build"}
+
+
+def by_verb(groups: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Type groups ({type: [ids]}) renamed by verb, with types that share a verb merged."""
+    out: dict[str, list[str]] = {}
+    for t, ids in groups.items():
+        out.setdefault(VERBS.get(t, t), []).extend(ids)
+    return out
+
+
 # LSApplicationCategoryType, without the "public.app-category." prefix
 DECLARED = {
     "social-networking": "Social", "entertainment": "Entertainment", "music": "Music",

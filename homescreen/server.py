@@ -30,6 +30,12 @@ and the dock alone unless asked: they are muscle memory. Usage: optimize_by_usag
 pages and reorders apps for fewer swipes; total_efficiency rebuilds the pages (merges, removes,
 adds; threshold, free_folders, protect_apps). Layouts: save_layout, load_layout, list_layouts, export_layout, import_layout, delete_layout;
 other_devices and copy_layout_from_device arrange this device like another of the user's devices.
+layout_advice is a check-up against published advice, with the action for each finding; start
+there when asked how to arrange a phone. Whole-layout styles: one_page (most-used on one page, the
+rest in the App Library), folder_page (loose daily apps, then a page of folders), themed_rows (a row
+per type, no folders). tools_first moves pull apps (pull_apps) off page 1. The optimizers take
+top_free (empty spots at the top) and tools_first. Tell the user what moves: people find their
+most-used apps by position, so a big reshuffle costs them a few days of reaching for the old spot.
 widget_ideas says which widgets waste space and which would be worth adding (advice only:
 widgets can't be added from a Mac). used_but_not_on_home_screen lists well-used apps that are only in the App Library;
 bring_back_from_library puts them on a page. time_of_day shows how use splits into work hours, mornings and evenings, and weekends (Screen Time
@@ -448,7 +454,8 @@ async def _opens() -> dict[str, int] | str:
 
 
 @mcp.tool()
-async def optimize_by_usage(keep_first_page: bool = False, thumb: str = "off", when: str = "all") -> dict[str, Any]:
+async def optimize_by_usage(keep_first_page: bool = False, thumb: str = "off", when: str = "all",
+                            top_free: bool = False, tools_first: bool = False) -> dict[str, Any]:
     """Optimize: fewer swipes without changing the shape of the Home Screen. The most-used apps
     and folders move to the earliest pages and the most-used apps to each folder's first page,
     using up to 30 days of usage. The number of pages and the number of icons on each page stay
@@ -456,8 +463,11 @@ async def optimize_by_usage(keep_first_page: bool = False, thumb: str = "off", w
     'either' also puts each page's most-used icons where that thumb lands: the bottom rows, on
     the side of the hand that holds the phone (ask which hand if you don't know). when='work',
     'home' or 'weekend' ranks apps by their use in that part of the week instead of all of it
-    (see time_of_day; needs Screen Time on this Mac). Returns the estimated page swipes before
-    and after, always counted over the whole week."""
+    (see time_of_day; needs Screen Time on this Mac). top_free=True moves the icons on pages
+    with room down, so the empty spots are at the top, out of the thumb's way (uses gaps).
+    tools_first=True keeps "pull" apps (feeds, video, games, shopping; see pull_apps) off page 1
+    however much they are used. Returns the estimated page swipes before and after, always
+    counted over the whole week."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
@@ -465,7 +475,9 @@ async def optimize_by_usage(keep_first_page: bool = False, thumb: str = "off", w
         rank = usage.opens_when(session().usage, when)
     except LayoutError as e:
         return {"ok": False, "error": str(e)}
-    return _edit(lambda lay: usage.optimize(lay, rank, keep_first_page, thumb, None if rank is opens else opens))
+    avoid, top = await _style(tools_first, top_free)
+    return _edit(lambda lay: usage.optimize(lay, rank, keep_first_page, thumb, None if rank is opens else opens,
+                                            avoid=avoid, top_free=top))
 
 
 @mcp.tool()
@@ -515,7 +527,8 @@ def protect_apps(ids: list[str], protect: bool = True) -> dict[str, Any]:
 async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
                            keep_first_page: bool = False, keep: list[str] | None = None,
                            threshold: int = 0, free_folders: bool = False, thumb: str = "off",
-                           when: str = "all", bring_back: list[str] | None = None) -> dict[str, Any]:
+                           when: str = "all", bring_back: list[str] | None = None,
+                           top_free: bool = False, tools_first: bool = False) -> dict[str, Any]:
     """Total Efficiency: rebuild the pages for the fewest swipes. The most-used apps and folders
     fill page 1, then page 2, and so on, so half-empty pages merge and pages that empty out are
     removed; a page is added only when the icons don't fit. Widgets stay on their pages.
@@ -528,7 +541,8 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
     thumb='right', 'left' or 'either' puts each page's most-used icons where that thumb lands.
     when='work', 'home' or 'weekend' ranks by use in that part of the week (see time_of_day).
     bring_back: ids of App Library apps to put on the Home Screen and rank in with the rest (see
-    used_but_not_on_home_screen). Returns swipes, folder taps and page counts before and after."""
+    used_but_not_on_home_screen). top_free and tools_first: as for optimize_by_usage (pull apps
+    also stay out of the dock). Returns swipes, folder taps and page counts before and after."""
     opens = await _opens()
     if isinstance(opens, str):
         return {"ok": False, "error": opens}
@@ -539,9 +553,138 @@ async def total_efficiency(unused: str = "keep", fill_dock: bool = False,
         rank = usage.opens_when(s.usage, when)
     except LayoutError as e:
         return {"ok": False, "error": str(e)}
+    avoid, top = await _style(tools_first, top_free)
     return _edit(lambda lay: usage.total_efficiency(lay, rank, unused, fill_dock, keep_first_page, keep_ids,
                                                     threshold, counts, free_folders, thumb,
-                                                    None if rank is opens else opens, bring_back))
+                                                    None if rank is opens else opens, bring_back,
+                                                    avoid=avoid, top_free=top))
+
+
+async def _style(tools_first: bool, top_free: bool) -> tuple[set[str] | None, bool]:
+    s = session()
+    return (await s.pull() if tools_first else None), bool(top_free) and s.gaps_ok()
+
+
+def _hand(thumb: str) -> str | None:
+    return None if thumb in (None, "", "off") else thumb
+
+
+@mcp.tool()
+async def layout_advice() -> dict[str, Any]:
+    """A check-up of the layout against published advice. Each finding has a title, the detail,
+    its `basis` ('measured' from the user's own usage, 'observed' in a study, 'advice' from
+    experts without a study, or a 'rule' of thumb), the source, and the `action` that would do it:
+    optimize (optimize_by_usage), total_efficiency, one_page, clear_first_page (tools_first),
+    fill_from_bottom (optimize_by_usage with top_free), bring_back (bring_back_from_library),
+    widgets (widget_ideas), reach (ask which hand, then pass thumb). Also `tips` to pass on.
+    Changes nothing. A good first call when the user asks "how should I arrange this?"."""
+    from . import advice
+    s = session()
+    try:
+        lay = s.require()
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    await _opens()
+    lay.locked = s.locked_ids(lay)
+    return {"ok": True, **advice.review(lay, s.usage, await s.pull(), s.settings(), s.potential(), s.gaps_ok(), s.protected())}
+
+
+@mcp.tool()
+async def pull_apps(mark: list[str] | None = None, unmark: list[str] | None = None) -> dict[str, Any]:
+    """The apps treated as "pull" apps: built to hold attention (feeds, video, games, shopping,
+    news, sport). The starting guess is by app type. mark: ids to count as pull apps; unmark: ids
+    that are tools after all. Remembered for this device. tools_first on the arrangers and
+    clear_first_page use this list. Returns the pull apps on the Home Screen."""
+    s = session()
+    try:
+        lay = s.require()
+    except LayoutError as e:
+        return {"ok": False, "error": str(e)}
+    if mark:
+        s.mark_pull(mark, True)
+    if unmark:
+        s.mark_pull(unmark, False)
+    pull = await s.pull()
+    pos = lay.positions()
+    return {"ok": True, "pull_apps": [{"id": i, "name": lay.nodes[i].name, "where": pos.get(i, "")}
+                                      for i in sorted(pull, key=lambda i: lay.nodes[i].name.lower())]}
+
+
+@mcp.tool()
+async def tools_first() -> dict[str, Any]:
+    """Take pull apps (see pull_apps) off page 1 without changing the shape of any page: each
+    trades places with the most-used app on a later page that isn't one. Advice from the Center
+    for Humane Technology: keep the first page for tools you open on purpose. The apps stay
+    installed and on the Home Screen. Items pinned in place and the dock are left alone."""
+    from . import strategies
+    s = session()
+    opens = await _opens()
+    pull = await s.pull()
+    return _edit(lambda lay: strategies.clear_first_page(lay, opens if isinstance(opens, dict) else {}, pull))
+
+
+@mcp.tool()
+async def one_page(count: int | None = None, thumb: str = "off", top_free: bool = False,
+                   tools_first: bool = False) -> dict[str, Any]:
+    """The one-page layout: the most-used apps and folders stay on page 1 (as many as fit, or
+    `count`) and everything else goes to the App Library, where search finds it. Only apps with
+    recorded use are chosen. Always-kept apps (protect_apps) stay; items pinned in place stay
+    where they are; widgets can't leave the Home Screen. Nothing is deleted. This moves a lot:
+    show the user the result's to_app_library list and the preview before applying."""
+    from . import strategies
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    s = session()
+    avoid, top = await _style(tools_first, top_free)
+
+    def run(lay: Layout) -> dict[str, Any]:
+        r = strategies.one_page(lay, opens, count, s.protected(), avoid)
+        usage._finish(lay, opens, _hand(thumb), 0, top)
+        return r
+    return _edit(run)
+
+
+@mcp.tool()
+async def folder_page(verb_names: bool = False, thumb: str = "off", top_free: bool = False,
+                      tools_first: bool = False) -> dict[str, Any]:
+    """Page 1 holds the most-used apps, loose; every other loose app is filed into folders by
+    type on page 2, with the folders the user already has. verb_names=True names the folders by
+    what you do (Listen, Watch, Read, Shop, Pay...) instead of by type. Widgets stay on their
+    pages and items pinned in place stay put."""
+    from . import apptypes, strategies
+    opens = await _opens()
+    if isinstance(opens, str):
+        return {"ok": False, "error": opens}
+    s = session()
+    types = await s.app_types()
+    avoid, top = await _style(tools_first, top_free)
+
+    def groups(lay: Layout) -> dict[str, list[str]]:
+        g = organize.type_groups(lay, types, True)
+        return apptypes.by_verb(g) if verb_names else g
+
+    def run(lay: Layout) -> dict[str, Any]:
+        r = strategies.folder_page(lay, opens, groups, avoid)
+        usage._finish(lay, opens, _hand(thumb), 0, top)
+        return r
+    return _edit(run)
+
+
+@mcp.tool()
+async def themed_rows(keep_first_page: bool = True) -> dict[str, Any]:
+    """No folders: each row holds one type of app and a new type starts a new row, leaving the
+    end of a short row empty (uses gaps, so it needs iOS 18 or later). Types are ordered by how
+    much they are used when usage is loaded. Widgets and folders go first; items pinned in place
+    stay put. Returns the rows it made."""
+    from . import strategies
+    s = session()
+    if not s.gaps_ok():
+        return {"ok": False, "error": "this iOS version has no gaps, so rows can't be kept apart"}
+    await _opens()
+    opens = s.usage["opens"] if s.usage and s.usage.get("ok") else None
+    types = await s.app_types()
+    return _edit(lambda lay: strategies.themed_rows(lay, types, opens, keep_first_page))
 
 
 @mcp.tool()

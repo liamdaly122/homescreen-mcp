@@ -761,3 +761,37 @@ body.is-dragging .item:hover .tile { transform: none; box-shadow: none; }
 .wid-chip.check { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--fg); font-weight: 600; }
 .wid-where { font-size: 12px; }
 .wid-stack { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--panel-2); font-size: 13px; }
+
+/* ---- layout styles and check-up ---- */
+.menu.rich { max-height: calc(100vh - 84px); overflow-y: auto; overscroll-behavior: contain; }
+.menu.rich .menu-lead { background: color-mix(in srgb, var(--accent) 9%, transparent); margin-bottom: 4px; }
+.menu.rich .menu-lead:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+label.menu-row { cursor: pointer; }
+.menu-row .link { display: inline; padding: 0; font-size: inherit; }
+input.switch { appearance: none; -webkit-appearance: none; flex: none; width: 38px; height: 22px; border-radius: 99px; background: var(--tile);
+  position: relative; cursor: pointer; transition: background .2s; margin: 0; border: 0; }
+input.switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s cubic-bezier(.3,1.4,.4,1); }
+input.switch:checked { background: var(--ok); }
+input.switch:checked::after { transform: translateX(16px); }
+input.switch:disabled { opacity: .45; cursor: default; }
+input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stab { margin: 10px 0 0; padding: 9px 12px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 14%, transparent); font-size: 13px; line-height: 1.4; }
+.cu-list { display: grid; gap: 10px; margin: 12px 0; }
+.cu { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; align-items: start; }
+.cu b { font-size: 14px; }
+.cu p { margin: 0; grid-column: 1; font-size: 13px; line-height: 1.45; }
+.cu .why { color: var(--muted); font-size: 12px; }
+.cu button { grid-column: 2; grid-row: 1 / span 3; align-self: center; white-space: nowrap; }
+.cu-basis { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; margin-right: 6px; background: var(--panel-2); color: var(--muted);
+  text-transform: uppercase; letter-spacing: .03em; }
+.cu-basis.measured { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--fg); }
+.cu-basis.observed { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.cu-tips { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.cu-tips b { color: var(--fg); }
+.rows-list { border: 1px solid var(--line); border-radius: 12px; margin: 10px 0; max-height: 40vh; overflow: auto; }
+.rows-list div { display: flex; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.rows-list div:last-child { border-bottom: 0; }
+.rows-list b { flex: none; width: 150px; }
+.rows-list span { color: var(--muted); min-width: 0; }
+@media (prefers-reduced-motion: reduce) { input.switch, input.switch::after { transition: none; } }

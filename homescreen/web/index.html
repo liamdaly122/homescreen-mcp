@@ -27,6 +27,7 @@
   <div class="menu-wrap">
     <button id="organize-btn" aria-haspopup="true">Organize ▾</button>
     <div class="menu rich" id="organize-menu" hidden>
+      <button data-op="checkup" class="menu-lead"><b>Layout check-up…</b><small>What published advice would change about this layout, and why.</small></button>
       <div class="menu-label">By how much you use each app</div>
       <button data-op="optimize_usage"><b>Optimize: fewer swipes</b><small>Most-used apps onto the earliest pages. Your pages keep their shape.</small></button>
       <button data-op="total_efficiency"><b>Total Efficiency…</b><small>Rebuilds the pages: merges, removes and adds pages as needed.</small></button>
@@ -37,6 +38,14 @@
           <option value="off">Off</option><option value="right">Right hand</option><option value="left">Left hand</option><option value="either">Either hand</option>
         </select>
       </div>
+      <label class="menu-row" title="Applies to Optimize, Total Efficiency and the layout styles">
+        <span><b>Keep the top rows empty</b><small id="top-free-note">On a page with room, icons sit at the bottom and the gap is at the top, where a thumb doesn't reach.</small></span>
+        <input type="checkbox" class="switch" id="top-free" aria-label="Keep the top rows empty">
+      </label>
+      <div class="menu-row" title="Applies to Optimize, Total Efficiency and the layout styles">
+        <span><b>Tools first</b><small>Keeps feeds, video, games and shopping off page 1, however much you use them. <button class="link" id="pull-edit">Choose the apps…</button></small></span>
+        <input type="checkbox" class="switch" id="tools-first" aria-label="Tools first">
+      </div>
       <div class="menu-row" id="when-row" title="Applies to Optimize and Total Efficiency">
         <span><b>Rank by use during</b><small id="when-note">Arrange for one part of your week, then save it as a layout.</small></span>
         <select id="when" aria-label="Rank by use during">
@@ -44,6 +53,11 @@
         </select>
       </div>
       <button data-op="focus_pages"><b>Pages for Focus modes…</b><small>Groups apps by when you use them, so a Work or Personal Focus can show only its pages.</small></button>
+      <div class="menu-label">A whole layout</div>
+      <button data-op="one_page"><b>One page…</b><small>The apps you use on a single page. Everything else goes to the App Library, a search away.</small></button>
+      <button data-op="folder_page"><b>Daily apps, then folders…</b><small>Page 1 your most-used apps, loose. Page 2 everything else, in folders.</small></button>
+      <button data-op="themed_rows"><b>Rows by type</b><small>No folders: each row holds one kind of app.</small></button>
+      <button data-op="clear_first_page"><b>Move distracting apps off page 1</b><small>Each trades places with a tool from a later page. Page shapes stay the same.</small></button>
       <div class="menu-label">Into folders</div>
       <button data-op="group_types"><b>Group into folders by type</b><small>Social, Games, Finance and so on. You edit them first.</small></button>
       <button data-op="group_categories"><b>Group by App Store category…</b><small>Looks the categories up on Apple's App Store.</small></button>

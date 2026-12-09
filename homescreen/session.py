@@ -219,7 +219,8 @@ class Session:
         return self.dir / "settings.json"
 
     def settings(self) -> dict[str, Any]:
-        return {"auto_update_check": False, "tour_done": False, "nudge": True, "reach": "off", "when": "all", **self._json_file(self.settings_path, {})}
+        return {"auto_update_check": False, "tour_done": False, "nudge": True, "reach": "off", "when": "all",
+                "top_free": False, "tools_first": False, "verb_folders": False, **self._json_file(self.settings_path, {})}
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
         s = self.settings()
@@ -297,6 +298,39 @@ class Session:
         now = now | set(ids) if on else now - set(ids)
         self._protected_path.write_text(json.dumps(sorted(now), indent=1))
         return sorted(now)
+
+    # ---- pull apps -------------------------------------------------------------------
+    # Apps built to hold attention (feeds, video, games, shopping). "Tools first" keeps them off
+    # page 1. The starting guess is by app type; the person's own marks, per device, win.
+
+    @property
+    def _pull_path(self) -> Path:
+        return self._dev_dir("prefs") / "pull.json"
+
+    def pull_marks(self) -> dict[str, bool]:
+        m = self._json_file(self._pull_path, {})
+        return {str(k): bool(v) for k, v in m.items()} if isinstance(m, dict) else {}
+
+    def mark_pull(self, ids: list[str], on: bool | None) -> dict[str, bool]:
+        """Mark apps as pull apps (True), as tools (False), or forget the mark (None)."""
+        m = self.pull_marks()
+        for i in ids:
+            if on is None:
+                m.pop(i, None)
+            else:
+                m[i] = bool(on)
+        self._pull_path.write_text(json.dumps(m, indent=1, sort_keys=True))
+        return m
+
+    async def pull(self) -> set[str]:
+        """Ids of the apps in the draft that count as pull apps."""
+        from . import strategies
+        return strategies.pull_ids(self.require(), await self.app_types(), self.pull_marks())
+
+    def gaps_ok(self) -> bool:
+        """Can this device be sent gaps (which the top-rows-empty and row layouts rely on)?"""
+        from . import compat
+        return compat.supports_gaps((self.info or {}).get("ProductVersion"))
 
     # ---- saved layouts ---------------------------------------------------------------
     # A named copy of the draft, kept per device. Loading one arranges the current draft like

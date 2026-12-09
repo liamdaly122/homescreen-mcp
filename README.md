@@ -35,6 +35,13 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **Folders by type.** Files loose apps into folders such as Social, Games, Finance and Travel. It works on your Mac with no network call. You can rename a proposed folder, leave one out or move an app to another folder before anything changes, and your corrections are remembered for next time. Grouping by App Store category (a lookup on Apple's public API) is there too.
 - **Sorts:** by color, A to Z, and A to Z inside folders.
 - **Favour my thumb.** Choose *Right hand*, *Left hand* or *Either hand* in the Organize menu. Optimize and Total Efficiency then put the most-used apps on each page in the bottom rows, on the side you hold the phone. Apps stay on the same pages, so the swipe count is the same. Widgets and pinned items do not move.
+- **Layout check-up.** Looks at your layout against published advice and says what it would change: too many pages, your most-used apps out of thumb's reach, distracting apps on your first screen, apps you use that are only in the App Library, widgets that waste space. Each point says where it comes from (your own usage, a study, expert opinion or a rule of thumb) and has a button that does it.
+- **Keep the top rows empty.** On a page with room, the icons sit in the bottom rows and the gap is at the top, where a thumb does not reach. With *Favour my thumb* on as well, the most-used app lands in the bottom corner. Based on Steven Hoober's observation of about 1,300 people: half used the phone with one hand.
+- **Tools first.** Keeps apps built to hold your attention (feeds, video, games, shopping, news) off page 1 and out of the dock, however much you use them, so opening one is a choice. You choose which apps count. This is the Center for Humane Technology's advice; the evidence that it cuts use is anecdotal.
+- **One page.** The apps and folders you use most on a single page, everything else in the App Library, a search away. Nothing is deleted.
+- **Daily apps, then folders.** Page 1 your most-used apps, loose. Page 2 everything else in folders, named by type or by what you do (*Listen*, *Watch*, *Read*, *Shop*, *Pay*).
+- **Rows by type.** No folders: each row holds one kind of app, and a new kind starts a new row.
+- **It tells you what will move.** You find your most-used apps by where they are, without looking. Before you keep a rearrangement, the preview says how many of your page 1 and dock icons would be somewhere new, and it highlights icons that move within a page as well as between pages.
 - **Widget ideas.** Looks at the widgets on your Home Screen and at what you use most, then says which widgets waste space (a clock repeats the status bar, a date-only Calendar widget repeats the Calendar icon) and which would be worth adding, with the widget to pick, a size, and where it could go. It draws the page with those changes. This is advice only: widgets are added, removed and resized on the device, and the list of apps that offer widgets is built in, so it will not know every app.
 - **Bring back apps you use a lot.** Lists the apps you open often that are only in the App Library, ticks the ones used at least as much as a typical app on your Home Screen, and puts the ones you choose on a page. Total Efficiency has the same option and ranks them into place.
 - **Rank by part of the week.** Screen Time records when each app is opened, so Optimize and Total Efficiency can rank by *Work hours*, *Mornings and evenings* or *Weekends* in place of the whole week. Arrange for one, save it as a layout, and switch when it suits you.
@@ -77,8 +84,8 @@ Everything here is in the **Organize** menu. Each action shows your pages before
 - **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Take the tour*.
 - **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
 - **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
-- **AI assistant (MCP):** 59 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
-- **CLI** for scripting: `homescreen read | show | diff | preview | apply | reset | optimize | efficiency | bring | widgets | sort | group | tidy | times | focus | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`. The Organize menu is all there, so a full run is three commands:
+- **AI assistant (MCP):** 65 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
+- **CLI** for scripting: `homescreen read | show | diff | preview | apply | reset | optimize | efficiency | bring | widgets | advice | onepage | style | tools | sort | group | tidy | times | focus | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`. The Organize menu is all there, so a full run is three commands:
 
   ```bash
   homescreen read
@@ -161,7 +168,7 @@ With the app instead of the Python package, use `/Applications/Homescreen.app/Co
 
 Then ask things like *"put my apps in alphabetical order"*, *"organize my apps by color"*, *"daily apps on page one, the rest in folders"*, *"cut down my swipes but keep my pages"*, *"run Total Efficiency and send unused apps to the App Library"* or *"group my loose apps into folders by type"*.
 
-The 59 tools cover what the editor does: reading and moving things (one at a time or several at once), pinning items in place, both optimizers, usage by time of day and pages for Focus modes, folders by type, saved layouts (save, load, delete, export, import, copy from another device), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
+The 65 tools cover what the editor does: a layout check-up and the layout styles, reading and moving things (one at a time or several at once), pinning items in place, both optimizers, usage by time of day and pages for Focus modes, folders by type, saved layouts (save, load, delete, export, import, copy from another device), usage trends, clean-up ideas, the Wi-Fi switch, the update check, and checking or snoozing the suggestion to optimise again.
 
 The assistant edits a draft. You apply it in the app (`homescreen ui`, then Review & Apply) or with `homescreen apply <token>`. To let the assistant apply by itself, start the server with `HOMESCREEN_ALLOW_APPLY=1`.
 
@@ -178,6 +185,8 @@ The assistant edits a draft. You apply it in the app (`homescreen ui`, then Revi
 | Organize actions | Change the draft at once | **Show the result first**, with Cancel; an unused-apps checklist; an editable list of proposed folders |
 | Unused apps | Not in upstream | A **threshold** you choose, a list to untick from, and apps you can mark to **always keep** |
 | Thumb reach | Not available | **Favour my thumb**: the most-used apps on each page go to the bottom rows on your holding side (`thumb` on `optimize_by_usage` and `total_efficiency` over MCP) |
+| Layout advice | None | **Layout check-up** against published advice, with the source for each point (`layout_advice`, `homescreen advice`) |
+| Layout styles | Usage ranking only | **One page**, **daily apps then folders**, **rows by type**, **top rows empty**, **tools first**, verb folder names (`one_page`, `folder_page`, `themed_rows`, `tools_first`, `pull_apps`; `top_free` and `tools_first` on both optimizers; `homescreen onepage`, `style`, `tools`) |
 | Widgets | Moved only | **Widget ideas**: which widgets waste space and which to add for your most-used apps, as advice (`widget_ideas`, `homescreen widgets`) |
 | App Library | Apps can only be sent there | **Finds well-used apps that are only in the App Library and brings them back** (`used_but_not_on_home_screen`, `bring_back_from_library`, `homescreen bring`) |
 | Time of day | Not available | **Rank by work hours, evenings or weekends** (`when` on both optimizers), and **Pages for Focus modes** (`time_of_day`, `focus_pages`, `homescreen times`, `homescreen focus`) |
@@ -267,12 +276,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.7.4
+git tag v1.8.0
 ```
 ```bash
-git push origin v1.7.4
+git push origin v1.8.0
 ```
-The workflow runs the tests, builds `Homescreen-1.7.4.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.7.4` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.8.0.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.8.0` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp

@@ -508,12 +508,13 @@ def _reach(hand: str | None) -> str | None:
     return hand
 
 
-def by_reach(lay: Layout, opens: dict[str, int], hand: str, start: int = 0) -> int:
+def by_reach(lay: Layout, opens: dict[str, int], hand: str, start: int = 0, gaps: bool = False) -> int:
     """Within each page from start+1 on, put the most-used icons where a thumb lands: the bottom
     rows, towards the corner of the hand that holds the phone ('left' or 'right'), or the bottom
     middle for 'either'. Only which icon sits in which occupied spot changes: no page gains or
     loses an icon, nothing changes page, and widgets, gaps and items pinned in place stay where
-    they are. Returns how many icons changed spot."""
+    they are. gaps: icons placed in exact cells (see strategies.fill_from_bottom) take part too,
+    trading cells with each other. Returns how many icons changed spot."""
     hand = _reach(hand)
     if hand is None:
         return 0
@@ -524,9 +525,11 @@ def by_reach(lay: Layout, opens: dict[str, int], hand: str, start: int = 0) -> i
         cells, problems = lay.place(page)
         if problems or len(cells) != len(page):
             continue                      # a page whose spots can't be worked out is left alone
-        at = [i for i, n in enumerate(page) if n.kind != "widget" and n.id not in lay.pins and n.id not in lay.locked]
+        at = [i for i, n in enumerate(page) if n.kind != "widget" and n.id not in lay.locked
+              and (gaps or n.id not in lay.pins)]
         if len(at) < 2:
             continue
+        cell_of = {i: lay.pins.get(page[i].id) for i in at}     # the exact cell that goes with each place
 
         def far(i: int) -> tuple[float, int, float]:
             r, c = cells[page[i].id][:2]
@@ -534,23 +537,39 @@ def by_reach(lay: Layout, opens: dict[str, int], hand: str, start: int = 0) -> i
 
         best = sorted((page[i] for i in at), key=lambda n: -_score(n, opens))
         new = list(page)
+        for i in at:
+            lay.pins.pop(page[i].id, None)
         for i, n in zip(sorted(at, key=far), best):
             moved += new[i] is not n
             new[i] = n
+            if cell_of[i] is not None:
+                lay.pins[n.id] = cell_of[i]
         page[:] = new
     return moved
 
 
+def _finish(lay: Layout, opens: dict[str, int], reach: str | None, start: int, top_free: bool) -> None:
+    """The last touches every arranger shares: thumb reach, and empty spots at the top."""
+    if top_free:
+        from .strategies import fill_from_bottom
+        fill_from_bottom(lay, start, reach)
+    if reach:
+        by_reach(lay, opens, reach, start, gaps=top_free)
+
+
 def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False,
-             reach: str | None = None, count_with: dict[str, int] | None = None) -> dict[str, Any]:
+             reach: str | None = None, count_with: dict[str, int] | None = None, *,
+             avoid: set[str] | None = None, top_free: bool = False) -> dict[str, Any]:
     """Fewest swipes without changing the shape of the Home Screen: the most-opened apps and
     folders go to the earliest pages and the most-opened apps to each folder's first page. Every
     page keeps the number of icons it has, no page is added or removed, widgets stay where they
     are, and the dock and the App Library aren't touched. Items pinned in place (lay.locked)
     keep their page and their spot. reach ('left', 'right' or 'either'): on each page the
     most-used icons also go where a thumb lands, see by_reach. count_with: opens to
-    estimate swipes with when `opens` is only a ranking (see opens_when). Returns the swipe
-    estimate before and after."""
+    estimate swipes with when `opens` is only a ranking (see opens_when). avoid: ids
+    of "pull" apps, which are kept off page 1 however much they are used (see
+    strategies.tools_first). top_free: on pages with room, the empty spots go to the top.
+    Returns the swipe estimate before and after."""
     reach = _reach(reach)
     est = opens if count_with is None else count_with
     before = swipes(lay, est)
@@ -562,10 +581,12 @@ def optimize(lay: Layout, opens: dict[str, int], keep_first_page: bool = False,
     pages = lay.pages[start:]
     ranked = sorted((x for p in pages for x in p if x.kind != "widget" and x.id not in fixed),
                     key=lambda n: -_score(n, opens))
+    if avoid and start == 0 and pages:
+        from .strategies import tools_first
+        ranked = tools_first(ranked, sum(1 for x in pages[0] if x.kind != "widget" and x.id not in fixed), avoid)
     lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=True, fixed=fixed)
     lay.settle(held)
-    if reach:
-        by_reach(lay, opens, reach, start)
+    _finish(lay, opens, reach, start, top_free)
     return {"swipes_before": before, "swipes_after": swipes(lay, est), "pages": len(lay.pages)}
 
 
@@ -606,7 +627,7 @@ def unused_items(lay: Layout, opens: dict[str, int], keep_first_page: bool = Fal
     return _idle(lay, pages, ranked, opens, set(keep or []), threshold, counts)
 
 
-def free_top_apps(lay: Layout, opens: dict[str, int], start: int = 0) -> list[str]:
+def free_top_apps(lay: Layout, opens: dict[str, int], start: int = 0, avoid: set[str] | None = None) -> list[str]:
     """Take the most-opened apps out of their folders, so reaching them doesn't cost a tap.
     An app comes out when it ranks among the apps that fit on the first page being arranged.
     A folder left with one app is removed. Returns the names of the apps taken out."""
@@ -615,7 +636,7 @@ def free_top_apps(lay: Layout, opens: dict[str, int], start: int = 0) -> list[st
         return []
     room = max(lay.page_slots - sum(x.slots for x in pages[0] if x.kind == "widget"), 0)
     apps = [(opens.get(c.bundle_id or c.id, 0), c, n) for p in pages for n in p for c in _leaves(n)
-            if c.kind in ("app", "webclip")]
+            if c.kind in ("app", "webclip") and not (avoid and (c.id in avoid or (c.bundle_id or "") in avoid))]
     top = sorted((a for a in apps if a[0] > 0), key=lambda a: -a[0])[:room]
     out: list[str] = []
     for _, app, holder in top:
@@ -682,7 +703,8 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
                      keep_first_page: bool = False, keep: list[str] | None = None, threshold: int = 0,
                      counts: dict[str, int] | None = None, free_folders: bool = False,
                      reach: str | None = None, count_with: dict[str, int] | None = None,
-                     bring: list[str] | None = None) -> dict[str, Any]:
+                     bring: list[str] | None = None, *, avoid: set[str] | None = None,
+                     top_free: bool = False) -> dict[str, Any]:
     """Rebuild the pages for the fewest swipes. The most-opened apps and folders fill page 1,
     then page 2, and so on, so half-empty pages merge and pages that empty out are removed; a
     page is added only when the icons don't fit. Widgets stay on their pages. Items pinned in
@@ -699,6 +721,8 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
     free_folders: take the most-opened apps out of their folders, saving the tap to open one.
     reach: 'left', 'right' or 'either': on each page the most-used icons go where a thumb lands.
     bring: ids of apps in the App Library to put on the Home Screen, ranked in with the rest.
+    avoid: ids of "pull" apps: kept off page 1 and out of the dock however much they are used.
+    top_free: on pages with room, the empty spots go to the top, out of the thumb's way.
     """
     reach = _reach(reach)
     if unused not in ("keep", "library"):
@@ -722,7 +746,7 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
         for i in dict.fromkeys(bring):
             brought.append(in_lib[i].name)
             lay.move(i, f"page:{len(lay.pages)}")
-    freed = free_top_apps(lay, opens, start) if free_folders else []
+    freed = free_top_apps(lay, opens, start, avoid) if free_folders else []
     _sort_folders(lay, opens)
     for h in held["items"]:          # a pinned folder still gets its most-used apps on its first page
         if h["node"].kind == "folder":
@@ -733,7 +757,8 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
 
     docked = 0
     if fill_dock:
-        for n in [x for x in ranked if x.kind in ("app", "webclip") and _score(x, opens) > 0]:
+        for n in [x for x in ranked if x.kind in ("app", "webclip") and _score(x, opens) > 0
+                  and not (avoid and (x.id in avoid or (x.bundle_id or "") in avoid))]:
             if len(lay.dock) >= lay.dock_slots:
                 break
             ranked.remove(n)
@@ -750,13 +775,17 @@ def total_efficiency(lay: Layout, opens: dict[str, int], unused: str = "keep", f
                 del lay.nodes[n.id]
         lay.library.extend(to_library)
 
+    if avoid and start == 0:
+        from .strategies import tools_first
+        room = (sum(1 for x in shaped[0] if x is None) if 0 in shaped
+                else lay.page_slots - sum(x.slots for x in (pages[0] if pages else []) if x.kind == "widget"))
+        ranked = tools_first(ranked, room, avoid)
     lay.pages = lay.pages[:start] + _refill(lay, pages, ranked, keep_sizes=False, shaped=shaped)
     if not lay.pages:
         lay.pages = [[]]
     lay.release(held)
     lay.tidy_pins()
-    if reach:
-        by_reach(lay, opens, reach, start)
+    _finish(lay, opens, reach, start, top_free)
     return {"swipes_before": before, "swipes_after": swipes(lay, est),
             "pages_before": pages_before, "pages_after": len(lay.pages),
             "folder_taps_before": taps_before, "folder_taps_after": folder_taps(lay, est),

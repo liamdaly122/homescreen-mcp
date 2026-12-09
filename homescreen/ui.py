@@ -22,7 +22,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import __version__, organize, updates, usage
+from . import __version__, organize, strategies, updates, usage
 from . import config
 from .config import DATA, session
 from .model import Layout, LayoutError, Node, widget_apps
@@ -132,6 +132,8 @@ def view() -> dict[str, Any]:
         "saved_layouts": len(s.saved_layouts()),
         "nudge": s.nudge(),
         "usage_auto": s.usage_source(),
+        "stability": strategies.stability(lay),     # how much of page 1 and the dock the draft moves
+        "gaps_ok": s.gaps_ok(),
     }
 
 
@@ -226,6 +228,21 @@ async def _ensure_hours(s: Any) -> dict[str, Any]:
     return s.usage
 
 
+def apptypes_verbs() -> dict[str, str]:
+    from .apptypes import VERBS
+    return dict(VERBS)
+
+
+async def _style(s: Any, args: dict[str, Any]) -> tuple[set[str] | None, bool, str]:
+    """The layout preferences an arranger follows: pull apps to keep off page 1 (when "tools
+    first" is on), whether empty spots go to the top, and thumb reach. Each comes from the
+    request when it says, else from the saved setting."""
+    st = s.settings()
+    tools = args.get("tools_first", st.get("tools_first", False))
+    top = bool(args.get("top_free", st.get("top_free", False))) and s.gaps_ok()
+    return (await s.pull() if tools else None), top, args.get("reach", st.get("reach", "off"))
+
+
 async def post_plan(request: Request) -> Response:
     """What an Organize action would do, for the person to check and edit first. Changes nothing.
     kind 'unused': the apps Total Efficiency would send to the App Library.
@@ -248,6 +265,28 @@ async def post_plan(request: Request) -> Response:
                 out.append(d)
             return JSONResponse({"items": out, "unit": unit, "days": s.usage.get("days"),
                                  "protected": len(s.protected()), "view": view()})
+        if kind == "advice":         # a check-up against published advice; changes nothing
+            from . import advice
+            try:
+                await _ensure_usage(s)
+            except LayoutError:
+                pass
+            lay.locked = s.locked_ids(lay)
+            return JSONResponse({**advice.review(lay, s.usage, await s.pull(), s.settings(), s.potential(),
+                                                 s.gaps_ok(), s.protected()), "view": view()})
+        if kind == "pull":           # every app on the Home Screen, and whether it counts as a pull app
+            types = await s.app_types()
+            marks, pull = s.pull_marks(), await s.pull()
+            seen: set[str] = set()
+            out = []
+            for top in [*lay.dock, *(x for p in lay.pages for x in p)]:
+                for n in ([c for p in top.children for c in p] if top.kind == "folder" else [top]):
+                    if n.kind == "app" and n.id not in seen:
+                        seen.add(n.id)
+                        out.append({**_item(n, lay), "type": types.get(n.id, ""), "pull": n.id in pull,
+                                    "marked": n.id in marks})
+            out.sort(key=lambda d: (not d["pull"], d["name"].lower()))
+            return JSONResponse({"items": out, "types": sorted(strategies.PULL_TYPES)})
         if kind == "widgets":        # advice only: which widgets earn their space, and which to add
             from . import widgets
             try:
@@ -292,6 +331,7 @@ async def post_plan(request: Request) -> Response:
             "loose": [_item(n, lay) for n in loose],
             "existing": sorted(n.name for p in lay.pages for n in p if n.kind == "folder"),
             "types": TYPES,
+            "verbs": apptypes_verbs() if kind == "types" else None,
             "remembered": {k: len(v) for k, v in s.type_memory().items()} if kind == "types" else None})
     except (LayoutError, TypeError, ValueError, KeyError) as e:
         return _err(e)
@@ -406,21 +446,78 @@ async def post_op(request: Request) -> Response:
                 await asyncio.to_thread(s.load_usage, int(args.get("days", 30)))
         elif name in ("optimize_usage", "total_efficiency"):
             opens = await _ensure_usage(s)
-            reach = args.get("reach", s.settings().get("reach", "off"))    # thumb reach, as set in the menu
+            avoid, top_free, reach = await _style(s, args)    # as set in the menu, unless the request says
             when = args.get("when")              # part of the week to rank by; the menu's choice by default
             if when is None:
                 when = s.settings().get("when", "all") if usage.has_hours(s.usage) else "all"
             rank = usage.opens_when(s.usage, when, args.get("work"))
             real = None if rank is opens else opens
             if name == "optimize_usage":
-                s.edit(lambda lay: usage.optimize(lay, rank, args.get("keep_first_page", False), reach, real))
+                s.edit(lambda lay: usage.optimize(lay, rank, args.get("keep_first_page", False), reach, real,
+                                                  avoid=avoid, top_free=top_free))
             else:
                 counts, _ = usage.measure(s.usage)
                 keep_ids = list(args.get("keep") or []) + s.protected()
                 s.edit(lambda lay: usage.total_efficiency(
                     lay, rank, args.get("unused", "keep"), bool(args.get("fill_dock")),
                     args.get("keep_first_page", False), keep_ids, int(args.get("threshold", 0)), counts,
-                    bool(args.get("free_folders")), reach, real, [str(i) for i in args.get("bring") or []]))
+                    bool(args.get("free_folders")), reach, real, [str(i) for i in args.get("bring") or []],
+                    avoid=avoid, top_free=top_free))
+        elif name in ("one_page", "folder_page", "themed_rows", "clear_first_page", "fill_from_bottom"):
+            avoid, top_free, reach = await _style(s, args)
+            hand = None if reach in (None, "", "off") else reach
+            if name == "fill_from_bottom":
+                if not s.gaps_ok():
+                    raise LayoutError("this iOS version has no gaps, so icons can't be kept off the top rows")
+                start = 1 if args.get("keep_first_page") else 0
+
+                def run(lay: Layout) -> dict[str, Any]:
+                    n = strategies.fill_from_bottom(lay, start, hand)
+                    if hand and s.usage and s.usage.get("ok"):
+                        usage.by_reach(lay, s.usage["opens"], hand, start, gaps=True)
+                    return {"pages_changed": n}
+                report = s.edit(run)
+            elif name == "themed_rows":
+                if not s.gaps_ok():
+                    raise LayoutError("this iOS version has no gaps, so rows can't be kept apart")
+                async with _device_lock:
+                    types = await s.app_types()
+                opens = s.usage["opens"] if s.usage and s.usage.get("ok") else None
+                report = s.edit(lambda lay: strategies.themed_rows(lay, types, opens, bool(args.get("keep_first_page", True))))
+            elif name == "clear_first_page":
+                pull = await s.pull()
+                opens = s.usage["opens"] if s.usage and s.usage.get("ok") else {}
+                report = s.edit(lambda lay: strategies.clear_first_page(lay, opens, pull))
+            else:
+                opens = await _ensure_usage(s)
+                if name == "one_page":
+                    count = args.get("count")
+
+                    def run(lay: Layout) -> dict[str, Any]:
+                        r = strategies.one_page(lay, opens, int(count) if count else None, s.protected(), avoid)
+                        usage._finish(lay, opens, hand, 0, top_free)
+                        return r
+                else:
+                    async with _device_lock:
+                        types = await s.app_types()
+                    verbs = bool(args.get("verbs", s.settings().get("verb_folders", False)))
+
+                    def groups(lay: Layout) -> dict[str, list[str]]:
+                        g = organize.type_groups(lay, types, True)
+                        if verbs:
+                            from .apptypes import by_verb
+                            g = by_verb(g)
+                        return g
+
+                    def run(lay: Layout) -> dict[str, Any]:
+                        r = strategies.folder_page(lay, opens, groups, avoid)
+                        usage._finish(lay, opens, hand, 0, top_free)
+                        return r
+                report = s.edit(run)
+            return JSONResponse({**view(), "report": report})
+        elif name == "mark_pull":            # say which apps are (or aren't) built to pull you in
+            on = args.get("on")
+            s.mark_pull([str(i) for i in args.get("ids") or []], None if on is None else bool(on))
         elif name == "bring_back":
             opens = await _ensure_usage(s)
             ids = args.get("ids")
@@ -468,7 +565,7 @@ async def post_op(request: Request) -> Response:
             s.unlock_all()
         elif name == "set_setting":
             key, value = args.get("key"), args.get("value")
-            if key in ("auto_update_check", "tour_done", "nudge"):
+            if key in ("auto_update_check", "tour_done", "nudge", "top_free", "tools_first", "verb_folders"):
                 s.set_setting(key, bool(value))
             elif key == "reach":         # which hand holds the phone, for thumb reach
                 if value not in ("off", "left", "right", "either"):

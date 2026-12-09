@@ -591,6 +591,11 @@ function renderSelection() {
   $("#sel-library").disabled = V.library === null;
   $("#sel-unpin").hidden = ![...sel].some((i) => (findItem(i) || {}).pinned);
   if (document.activeElement !== $("#reach")) $("#reach").value = (V.settings && V.settings.reach) || "off";
+  $("#top-free").checked = !!(V.settings && V.settings.top_free) && V.gaps_ok !== false;
+  $("#top-free").disabled = V.gaps_ok === false;
+  $("#top-free-note").textContent = V.gaps_ok === false ? `This ${D()}'s software has no gaps on the Home Screen, so this isn't available.`
+    : "On a page with room, icons sit at the bottom and the gap is at the top, where a thumb doesn't reach.";
+  $("#tools-first").checked = !!(V.settings && V.settings.tools_first);
   // times of day come with Screen Time only
   const untimed = V.usage && V.usage.ok && !V.usage.hours;
   $("#when").disabled = !!untimed;
@@ -1016,11 +1021,13 @@ const snapshot = (v) => ({ dock: v.dock, pages: v.pages, library: v.library === 
 // where each item is: dock, page N, inside a folder on page N, the App Library
 function places(view) {
   const at = new Map();
+  // an icon's place is its page and its spot on it: thumb reach and top-rows-empty move icons
+  // within a page, and the preview has to show that
   const walk = (items, where) => {
-    for (const it of items) {
-      at.set(it.id, where);
+    items.forEach((it, i) => {
+      at.set(it.id, where + (it.pos ? `@${it.pos[0]},${it.pos[1]}` : where === "dock" ? `@${i}` : ""));
       for (const fp of it.pages || []) for (const k of fp) at.set(k.id, `${where}/${it.name}`);
-    }
+    });
   };
   walk(view.dock, "dock");
   view.pages.forEach((p, i) => walk(p, `page ${i + 1}`));
@@ -1307,6 +1314,7 @@ async function showBackups() {
 // person says so: Cancel undoes the step.
 async function organizeStep(title, busy, run) {
   const was = snapshot(V), token = V.diff.apply_token, pagesWas = V.pages.length;
+  const stabWas = V.stability ? V.stability.page_1_moved + V.stability.dock_moved : 0;
   const swipesWas = V.usage && V.usage.ok ? V.usage.now : null;
   const tapsWas = V.usage && V.usage.ok ? V.usage.taps_now : null;
   const ok = await withBusy(busy, run);
@@ -1316,7 +1324,7 @@ async function organizeStep(title, busy, run) {
   const marks = changedIds(was, now);
   const body = el("div");
   const toLib = was.library !== null ? Math.max(0, now.library - was.library) : 0;
-  const stats = [[marks.size + toLib, "apps move"], [`${pagesWas}→${V.pages.length}`, "pages"]];
+  const stats = [[marks.size + toLib, "icons move"], [`${pagesWas}→${V.pages.length}`, "pages"]];
   if (toLib) stats.push([toLib, "to App Library"]);
   if (V.usage && V.usage.ok) {
     const from = swipesWas === null ? V.usage.original : swipesWas;
@@ -1329,6 +1337,12 @@ async function organizeStep(title, busy, run) {
     const ul = el("ul", "problems");
     for (const p of V.diff.problems) ul.appendChild(el("li", null, p));
     body.appendChild(ul);
+  }
+  const st = V.stability;
+  if (st && st.page_1_moved + st.dock_moved > stabWas && st.page_1_moved + st.dock_moved >= 3) {
+    const bits = [st.page_1_moved && `${st.page_1_moved} of the ${st.page_1_icons} icons on your page 1`,
+      st.dock_moved && `${st.dock_moved} of the ${st.dock_icons} in your dock`].filter(Boolean);
+    body.appendChild(el("p", "stab", `Compared with your ${D()} now, ${bits.join(" and ")} would be somewhere new. You find those by where they are, without looking, so expect a few days of reaching for the old spot. Tick Leave page 1 alone, or pin the ones that matter, if that is too much.`));
   }
   body.appendChild(compareView(was, now, marks, ["Your draft now", `After ${title}`]));
   body.appendChild(el("p", null, "This only changes the draft. Nothing reaches the device until you apply."));
@@ -1345,6 +1359,11 @@ async function organize(name) {
   $("#organize-menu").hidden = true;
   const keep = $("#keep-first").checked;
   if (name === "total_efficiency") return totalEfficiency();
+  if (name === "checkup") return showCheckup();
+  if (name === "one_page") return onePage();
+  if (name === "folder_page") return folderPage();
+  if (name === "themed_rows") return themedRows(keep);
+  if (name === "clear_first_page") return clearFirstPage();
   if (name === "focus_pages") return focusPages(keep);
   if (name === "bring_back") return bringBack(keep);
   if (name === "group_types") return groupIntoFolders("types", keep);
@@ -1361,6 +1380,161 @@ async function organize(name) {
   }[name];
   if (step) return organizeStep(step[0], step[1], () => op(name, step[2]));
   return op(name, {});
+}
+
+// ---- layout styles and the check-up --------------------------------------------------------
+
+// Run an arranger that answers with a report, show before and after, and hand the report back
+// if the result was kept.
+async function styleStep(title, busy, name, args) {
+  let report = null;
+  const kept = await organizeStep(title, busy, async () => {
+    try {
+      const v = await api("/api/op", { op: name, args });
+      report = v.report;
+      setView(v);
+      return true;
+    } catch (e) { toast(e.message, "error"); return false; }
+  });
+  return kept ? report || {} : null;
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+
+async function onePage() {
+  if (V.library === null) return toast(`This ${D()} doesn't share its App Library, so apps can't be sent there`);
+  const body = el("div");
+  body.appendChild(el("p", null, "Keeps the apps and folders you use most on a single page and sends everything else to the App Library. Swipe down on the Home Screen and type a name to open anything there. Nothing is deleted."));
+  const row = el("label", "opt");
+  const pick = el("select");
+  for (const [v, t] of [["", "As many as fit on the page"], ["8", "8"], ["12", "12"], ["16", "16"], ["20", "20"]]) { const o = el("option", null, t); o.value = v; pick.appendChild(o); }
+  row.append(el("span", null, "How many to keep"), pick);
+  body.appendChild(row);
+  const notes = ["Only apps with recorded use are chosen, so the page may be short.", "Your dock isn't touched.",
+    V.locked ? `${plural(V.locked, "item")} pinned in place stay where they are.` : "",
+    V.protected ? `${plural(V.protected, "app")} you always keep stay on the page.` : "",
+    V.settings.tools_first ? "Tools first is on, so distracting apps are not chosen." : "",
+    "Widgets can't leave the Home Screen. Any that don't fit on page 1 keep a page of their own."].filter(Boolean);
+  const ul = el("ul", "cu-tips");
+  for (const n of notes) ul.appendChild(el("li", null, n));
+  body.appendChild(ul);
+  body.appendChild(el("p", null, "You'll see every page before and after, and can cancel."));
+  const go = await modal({ title: "One page", body, actions: [{ label: "Cancel", value: () => false }, { label: "Continue", primary: true, value: () => true }] });
+  if (!go) return false;
+  const r = await styleStep("One page", "Choosing what you use…", "one_page", { count: pick.value ? Number(pick.value) : null });
+  if (r) toast(`${plural(r.on_page_1.length, "item")} on page 1, ${plural(r.to_app_library.length, "app")} in the App Library` + (r.widgets_on_other_pages.length ? `. ${plural(r.widgets_on_other_pages.length, "widget")} kept a page.` : ""), "ok");
+  return !!r;
+}
+
+async function folderPage() {
+  const body = el("div");
+  body.appendChild(el("p", null, "Page 1 gets your most-used apps, loose, so each is one tap away. Every other loose app is filed into a folder by type, and the folders go on page 2 with the ones you already have. Widgets stay on their pages."));
+  const l = el("label", "opt");
+  const c = el("input");
+  c.type = "checkbox";
+  c.checked = !!V.settings.verb_folders;
+  l.append(c, el("span", null, "Name folders by what you do: Listen, Watch, Read, Shop, Pay"));
+  body.appendChild(l);
+  body.appendChild(el("p", null, "You'll see every page before and after, and can cancel."));
+  const go = await modal({ title: "Daily apps, then folders", body, actions: [{ label: "Cancel", value: () => false }, { label: "Continue", primary: true, value: () => true }] });
+  if (!go) return false;
+  if (c.checked !== !!V.settings.verb_folders) await op("set_setting", { key: "verb_folders", value: c.checked }, true);
+  const r = await styleStep("Daily apps, then folders", "Working out app types…", "folder_page", { verbs: c.checked });
+  const made = V.pages.slice(1).flat().filter((it) => it.kind === "folder").length;
+  if (r) toast(`${plural(r.on_page_1.length, "app")} on page 1, ${plural(made, "folder")} after it` + (r.left_loose.length ? `. ${plural(r.left_loose.length, "app")} fit no folder and stayed loose.` : ""), "ok");
+  return !!r;
+}
+
+async function themedRows(keep) {
+  if (V.gaps_ok === false) return toast(`This ${D()}'s software has no gaps on the Home Screen, so rows can't be kept apart`);
+  const ok = await confirmBox("Rows by type",
+    `Lays your loose apps out in rows, one kind of app per row, with no folders. A new kind starts a new row, so some rows end early. The kinds you use most come first.${keep ? " Page 1 is left alone." : ""} Widgets and the folders you have go first.`, "Arrange in rows");
+  if (!ok) return false;
+  const r = await styleStep("Rows by type", "Working out app types…", "themed_rows", { keep_first_page: keep });
+  if (!r) return false;
+  const body = el("div");
+  body.appendChild(el("p", null, "These are the rows, top to bottom. iOS shows no labels for them, so this list is the key."));
+  const list = el("div", "rows-list");
+  for (const x of r.rows) {
+    const d = el("div");
+    d.append(el("b", null, `Page ${x.page}, row ${x.row}: ${x.type}`), el("span", null, x.apps.join(", ")));
+    list.appendChild(d);
+  }
+  body.appendChild(list);
+  await modal({ title: "Your rows", body, actions: [{ label: "Done", primary: true, value: () => true }] });
+  return true;
+}
+
+async function clearFirstPage() {
+  const r = await styleStep("Tools first", "Finding the distracting apps…", "clear_first_page", {});
+  if (r) toast(`${plural(r.moved_off_page_1.length, "app")} moved off page 1`, "ok");
+  return !!r;
+}
+
+// Which apps count as distracting. The starting guess is by app type; this is where to correct it.
+async function editPullApps() {
+  let plan;
+  try {
+    plan = await withBusy("Working out app types…", () => api("/api/plan", { kind: "pull" }));
+  } catch (e) { return toast(e.message, "error"); }
+  for (const it of plan.items) { it.unticked = !it.pull; it.count = 0; }
+  const picked = await pickApps({ title: "Apps to keep off page 1",
+    intro: `Tick the apps that pull you in more than you mean to open them. The ticked ones to start with are your ${plan.types.join(", ").toLowerCase()} apps. With Tools first on, Optimize and Total Efficiency keep ticked apps off page 1 and out of the dock. They stay installed and on your Home Screen.`,
+    items: plan.items, action: "Save" });
+  if (picked === null) return;
+  const want = new Set(picked);
+  const add = plan.items.filter((it) => want.has(it.id) && !it.pull).map((it) => it.id);
+  const drop = plan.items.filter((it) => !want.has(it.id) && it.pull).map((it) => it.id);
+  if (add.length) await op("mark_pull", { ids: add, on: true }, true);
+  if (drop.length) await op("mark_pull", { ids: drop, on: false }, true);
+  toast(add.length + drop.length ? `Saved. ${plural(want.size, "app")} kept off page 1 when Tools first is on.` : "No changes", "ok");
+}
+
+// The check-up: what published advice would change about this layout, with the reason for
+// each point and a button that does it.
+async function showCheckup() {
+  let r;
+  try {
+    r = await withBusy("Checking your layout…", () => api("/api/plan", { kind: "advice" }));
+  } catch (e) { return toast(e.message, "error"); }
+  if (r.view) setView(r.view);
+  const keep = $("#keep-first").checked;
+  const acts = {
+    optimize: ["Optimize", () => organize("optimize_usage")],
+    total_efficiency: ["Total Efficiency…", () => totalEfficiency()],
+    one_page: ["One page…", () => onePage()],
+    clear_first_page: ["Move them", () => clearFirstPage()],
+    fill_from_bottom: ["Move icons down", () => styleStep("Top rows empty", "Moving icons down…", "fill_from_bottom", { keep_first_page: false })],
+    bring_back: ["Bring them back…", () => bringBack(keep)],
+    widgets: ["Widget ideas…", () => showWidgetIdeas()],
+    reach: ["Choose a hand", () => { $("#organize-menu").hidden = false; $("#reach").focus(); toast("Choose the hand you hold the phone in"); }],
+  };
+  const basis = { measured: "Your usage", observed: "Observed", advice: "Expert advice", rule: "Rule of thumb" };
+  const body = el("div");
+  body.appendChild(el("p", null, r.summary + (r.has_usage ? "" : " There is no usage data yet, so points that depend on what you use are missing. Read your usage in the App usage panel for the full picture.")));
+  let run = null;
+  const list = el("div", "cu-list");
+  for (const f of r.findings) {
+    const card = el("div", "cu");
+    card.appendChild(el("b", null, f.title));
+    card.appendChild(el("p", null, f.detail));
+    const why = el("p", "why");
+    why.append(el("span", "cu-basis " + f.basis, basis[f.basis] || f.basis), f.source);
+    card.appendChild(why);
+    const a = acts[f.action];
+    if (a) {
+      const btn = el("button", null, a[0]);
+      btn.onclick = () => { run = a[1]; $("#modal-actions button").click(); };
+      card.appendChild(btn);
+    }
+    list.appendChild(card);
+  }
+  if (r.findings.length) body.appendChild(list);
+  const tips = el("ul", "cu-tips");
+  for (const t of r.tips) { const li = el("li"); li.append(el("b", null, t.title + ". "), t.detail); tips.appendChild(li); }
+  body.appendChild(tips);
+  await modal({ title: "Layout check-up", body, wide: true, noEnter: true, actions: [{ label: "Close", value: () => null }] });
+  if (run) return run();
 }
 
 // Apps that are used but only live in the App Library. Lists them (the ones used a lot ticked)
@@ -1594,7 +1768,9 @@ async function groupIntoFolders(kind, keepFirst) {
   } catch (e) { return toast(e.message, "error"); }
   if (!plan.groups.length) return toast(keepFirst ? "No loose apps to group beyond page 1" : "No loose apps to group", "ok");
   const LOOSE = "__loose__";
-  const groups = plan.groups.map((g) => ({ key: g.name, name: g.name, on: true, items: [...g.items] }));
+  const verbs = plan.verbs || {};
+  let byVerb = kind === "types" && !!(V.settings && V.settings.verb_folders);
+  const groups = plan.groups.map((g) => ({ key: g.name, name: byVerb && verbs[g.name] ? verbs[g.name] : g.name, on: true, items: [...g.items] }));
   let loose = [...plan.loose];
   const start = new Map();   // where each app was proposed, to tell what the person corrected
   for (const g of plan.groups) for (const it of g.items) start.set(it.id, g.name);
@@ -1602,6 +1778,22 @@ async function groupIntoFolders(kind, keepFirst) {
   const body = el("div");
   body.appendChild(el("p", null, "These folders will be made from your loose apps" + (keepFirst ? " (page 1 is left alone)" : "")
     + ". Rename a folder, untick one to leave its apps loose, or use the menu beside an app to move it."));
+  if (kind === "types" && Object.keys(verbs).length) {
+    const vl = el("label", "opt");
+    const vc = el("input");
+    vc.type = "checkbox";
+    vc.checked = byVerb;
+    vc.onchange = () => {            // rename the folders that still carry their standard name
+      for (const g of groups) {
+        const from = byVerb ? verbs[g.key] : g.key, to = vc.checked ? verbs[g.key] : g.key;
+        if (to && g.name === (from || g.key)) g.name = to;
+      }
+      byVerb = vc.checked;
+      draw();
+    };
+    vl.append(vc, el("span", null, "Name folders by what you do: Listen, Watch, Read, Shop, Pay. Types that share a name share a folder."));
+    body.appendChild(vl);
+  }
   const box = el("div", "ge");
   body.appendChild(box);
   const options = () => [...new Set([...groups.map((g) => g.key), ...plan.types])];
@@ -1648,7 +1840,8 @@ async function groupIntoFolders(kind, keepFirst) {
       name.setAttribute("aria-label", "Folder name");
       name.oninput = () => { g.name = name.value; };
       const joins = existing.has(g.name.trim().toLowerCase());
-      const small = g.items.length < 2 && !joins;
+      const same = groups.filter((x) => x.on && x.name.trim().toLowerCase() === g.name.trim().toLowerCase()).reduce((t, x) => t + x.items.length, 0);
+      const small = Math.max(same, g.items.length) < 2 && !joins;
       head.append(on, name, el("span", "ge-count" + (small ? " warn" : ""),
         small ? "1 app: needs 2 to make a folder" : `${g.items.length} apps${joins ? " · joins your existing folder" : ""}`));
       card.appendChild(head);
@@ -1693,12 +1886,13 @@ async function groupIntoFolders(kind, keepFirst) {
     for (const g of groups) {
       const name = g.name.trim();
       if (!name) continue;
-      if (plan.types.includes(g.key) && name !== g.key) names[g.key] = name;
+      if (plan.types.includes(g.key) && name !== g.key && name !== verbs[g.key]) names[g.key] = name;
       for (const it of g.items) if (start.get(it.id) !== g.key) apps[it.id] = name;
     }
     for (const it of loose) if (start.has(it.id)) apps[it.id] = "";
     if (Object.keys(apps).length || Object.keys(names).length) await op("remember_types", { apps, names }, true);
   }
+  if (kind === "types" && byVerb !== !!(V.settings && V.settings.verb_folders)) await op("set_setting", { key: "verb_folders", value: byVerb }, true);
   const out = {};
   for (const g of groups) {
     const name = g.name.trim();
@@ -2115,6 +2309,12 @@ function openHelp(start) {
       ["Total Efficiency", "Rebuilds the pages around your usage, merging or removing pages."],
       ["Favour my thumb", "Choose the hand you hold the phone in. Optimize and Total Efficiency then put each page's most-used apps on the bottom rows, on that side. No page gains or loses an icon."],
       ["Bring back apps I use a lot", "Lists apps you open often that are only in the App Library, and puts the ones you tick on a page. Total Efficiency can do the same and rank them into place."],
+      ["Layout check-up", "Looks at your layout against published advice and says what it would change. Each point says whether it comes from your own usage, from a study, or from expert opinion, and has a button that does it."],
+      ["Keep the top rows empty", "On a page with room, the icons sit in the bottom rows and the gap is at the top, where a thumb doesn't reach. Applies to Optimize, Total Efficiency and the layout styles."],
+      ["Tools first", "Keeps apps built to hold your attention (feeds, video, games, shopping) off page 1 and out of the dock, however much you use them. Choose which apps count."],
+      ["One page", "Your most-used apps on a single page, everything else in the App Library. Nothing is deleted."],
+      ["Daily apps, then folders", "Page 1 your most-used apps, loose. Page 2 the rest, in folders by type or by what you do."],
+      ["Rows by type", "No folders: each row holds one kind of app."],
       ["Rank by use during", "Optimize and Total Efficiency can rank apps by one part of your week: work hours, mornings and evenings, or weekends. Arrange for one, save it as a layout, and switch when you like. Needs Screen Time from this Mac."],
       ["Pages for Focus modes", "Groups apps onto pages by when you use them. You then choose which pages each Focus shows, in Settings on the device."],
       ["Group into folders", "Builds folders such as Social, Games and Finance. You can edit them first."],
@@ -2240,6 +2440,14 @@ $("#reach").onchange = async (e) => {
   if (await op("set_setting", { key: "reach", value }))
     toast(value === "off" ? "Thumb reach is off" : `Optimize and Total Efficiency will favour your ${value === "either" ? "thumbs" : value + " thumb"}`);
 };
+for (const [id, key, on, off] of [
+  ["#top-free", "top_free", "Optimize and Total Efficiency will keep the top rows empty where a page has room", "Icons will fill pages from the top again"],
+  ["#tools-first", "tools_first", "Optimize and Total Efficiency will keep distracting apps off page 1", "Tools first is off"]]) {
+  $(id).onclick = (e) => e.stopPropagation();
+  $(id).closest(".menu-row").onclick = (e) => e.stopPropagation();
+  $(id).onchange = async (e) => { if (await op("set_setting", { key, value: e.target.checked })) toast(e.target.checked ? on : off); };
+}
+$("#pull-edit").onclick = (e) => { e.preventDefault(); e.stopPropagation(); $("#organize-menu").hidden = true; editPullApps(); };
 $("#when").onclick = (e) => e.stopPropagation();
 $("#when").onchange = async (e) => {
   const value = e.target.value, label = e.target.selectedOptions[0].textContent.toLowerCase();

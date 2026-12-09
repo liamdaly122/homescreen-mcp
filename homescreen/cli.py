@@ -68,14 +68,20 @@ async def arrange(s, args: argparse.Namespace) -> int:
         opens = u["opens"]
         rank = usage.opens_when(u, args.when, _work(args.work))
         real = None if rank is opens else opens
+        avoid = await s.pull() if args.tools_first else None
+        top = args.top_free and s.gaps_ok()
+        if args.top_free and not top:
+            print("note: this iOS version has no gaps, so --top-free was skipped")
         if cmd == "optimize":
-            r = s.edit(lambda lay: usage.optimize(lay, rank, args.keep_first_page, args.thumb, real))
+            r = s.edit(lambda lay: usage.optimize(lay, rank, args.keep_first_page, args.thumb, real,
+                                                  avoid=avoid, top_free=top))
         else:
             counts, _ = usage.measure(u)
             r = s.edit(lambda lay: usage.total_efficiency(
                 lay, rank, "library" if args.unused_to_library else "keep", args.fill_dock, args.keep_first_page,
                 s.protected(), args.threshold, counts, args.free_folders, args.thumb, real,
-                [n.id for n, _, a in usage.library_usage(lay, opens)["apps"] if a] if args.bring_back else None))
+                [n.id for n, _, a in usage.library_usage(lay, opens)["apps"] if a] if args.bring_back else None,
+                avoid=avoid, top_free=top))
             if r["brought_back"]:
                 print(f"brought back from the App Library: {', '.join(r['brought_back'])}")
             if r["to_app_library"]:
@@ -85,6 +91,95 @@ async def arrange(s, args: argparse.Namespace) -> int:
             if r["added_to_dock"]:
                 print(f"added to the dock: {r['added_to_dock']}")
         print(f"estimated swipes over {u['days']} days: {r['swipes_before']} -> {r['swipes_after']}")
+    elif cmd == "advice":
+        from . import advice
+        s.require()
+        try:
+            await _usage(s, args.usage)
+        except LayoutError:
+            pass
+        lay = s.require()
+        lay.locked = s.locked_ids(lay)
+        r = advice.review(lay, s.usage, await s.pull(), s.settings(), s.potential(), s.gaps_ok(), s.protected())
+        print(r["summary"])
+        for f in r["findings"]:
+            print(f"\n* {f['title']}\n  {f['detail']}\n  Why: {f['source']} ({f['basis']})"
+                  + (f"\n  Do it with: {DO[f['action']]}" if f["action"] in DO else ""))
+        print("\nAlso:")
+        for t in r["tips"]:
+            print(f"- {t['title']}. {t['detail']}")
+        return 0
+    elif cmd == "tools":
+        from . import strategies
+        lay = s.require()
+        if args.mark:
+            s.mark_pull(args.mark, True)
+        if args.unmark:
+            s.mark_pull(args.unmark, False)
+        pull = await s.pull()
+        if args.list or args.mark or args.unmark:
+            pos = lay.positions()
+            for i in sorted(pull, key=lambda i: lay.nodes[i].name.lower()):
+                print(f"{lay.nodes[i].name}  ({i})  {pos.get(i, '')}")
+            print(f"{len(pull)} apps count as pull apps (feeds, video, games, shopping, news, sport, and your own marks).")
+            return 0
+        try:
+            await _usage(s, args.usage)
+        except LayoutError:
+            pass
+        opens = s.usage["opens"] if (s.usage or {}).get("ok") else {}
+        r = s.edit(lambda lay: strategies.clear_first_page(lay, opens, pull))
+        if not r["moved_off_page_1"]:
+            print("No pull apps on page 1.")
+            return 0
+        print(f"moved off page 1: {', '.join(r['moved_off_page_1'])}")
+    elif cmd == "onepage":
+        from . import strategies
+        u = await _usage(s, args.usage)
+        avoid = await s.pull() if args.tools_first else None
+        top = args.top_free and s.gaps_ok()
+        hand = None if args.thumb == "off" else args.thumb
+
+        def run(lay):
+            r = strategies.one_page(lay, u["opens"], args.count, s.protected(), avoid)
+            usage._finish(lay, u["opens"], hand, 0, top)
+            return r
+        r = s.edit(run)
+        print(f"on page 1: {', '.join(r['on_page_1']) or 'nothing with recorded use'}")
+        print(f"to the App Library: {len(r['to_app_library'])} apps")
+        if r["widgets_on_other_pages"]:
+            print(f"widgets that had no room on page 1 keep a page: {', '.join(r['widgets_on_other_pages'])}")
+    elif cmd == "style":
+        from . import apptypes, strategies
+        types = await s.app_types()
+        if args.kind == "rows":
+            if not s.gaps_ok():
+                raise LayoutError("this iOS version has no gaps, so rows can't be kept apart")
+            try:
+                await _usage(s, args.usage)
+            except LayoutError:
+                pass
+            opens = s.usage["opens"] if (s.usage or {}).get("ok") else None
+            r = s.edit(lambda lay: strategies.themed_rows(lay, types, opens, not args.all_pages))
+            for x in r["rows"]:
+                print(f"page {x['page']} row {x['row']}: {x['type']}: {', '.join(x['apps'])}")
+        else:
+            u = await _usage(s, args.usage)
+            avoid = await s.pull() if args.tools_first else None
+            top = args.top_free and s.gaps_ok()
+            hand = None if args.thumb == "off" else args.thumb
+
+            def groups(lay):
+                g = organize.type_groups(lay, types, True)
+                return apptypes.by_verb(g) if args.verbs else g
+
+            def run(lay):
+                r = strategies.folder_page(lay, u["opens"], groups, avoid)
+                usage._finish(lay, u["opens"], hand, 0, top)
+                return r
+            r = s.edit(run)
+            print(f"on page 1: {', '.join(r['on_page_1'])}")
+            print(f"folders: {', '.join(r['folders'])}")
     elif cmd == "widgets":
         from . import widgets
         s.require()
@@ -170,7 +265,12 @@ async def arrange(s, args: argparse.Namespace) -> int:
     return 0
 
 
-ARRANGE = ("optimize", "efficiency", "widgets", "bring", "sort", "group", "tidy", "times", "focus")
+DO = {"optimize": "homescreen optimize", "total_efficiency": "homescreen efficiency --unused-to-library",
+      "one_page": "homescreen onepage", "clear_first_page": "homescreen tools",
+      "fill_from_bottom": "homescreen optimize --top-free", "bring_back": "homescreen bring",
+      "widgets": "homescreen widgets", "reach": "homescreen optimize --thumb right (or left)"}
+
+ARRANGE = ("optimize", "efficiency", "advice", "tools", "onepage", "style", "widgets", "bring", "sort", "group", "tidy", "times", "focus")
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -368,9 +468,16 @@ def main() -> None:
     sub.add_parser("doctor", help="check this device and iOS version against Homescreen (read-only)")
     v = sub.add_parser("version", help="print the version")
     v.add_argument("--check", action="store_true", help="also ask GitHub whether a newer release exists")
-    def usage_opts(x, timed=True):
+    def usage_opts(x, timed=True, style=True):
         x.add_argument("--thumb", choices=["off", "left", "right", "either"], default="off",
                        help="also put each page's most-used apps on the bottom rows, on the side of this hand")
+        if not style:
+            if timed:
+                x.add_argument("--work", metavar="9-17", help="work hours on weekdays (default 9-17)")
+            return
+        x.add_argument("--top-free", action="store_true", help="on pages with room, keep the empty spots at the top (uses gaps)")
+        x.add_argument("--tools-first", action="store_true",
+                       help="keep pull apps (feeds, video, games, shopping) off page 1; see `homescreen tools --list`")
         if timed:
             x.add_argument("--work", metavar="9-17", help="work hours on weekdays (default 9-17)")
 
@@ -389,6 +496,23 @@ def main() -> None:
             o.add_argument("--free-folders", action="store_true", help="take the most-used apps out of their folders")
             o.add_argument("--bring-back", action="store_true",
                            help="also bring apps you use a lot back from the App Library")
+    ad = sub.add_parser("advice", help="a check-up of the layout against published advice (changes nothing)")
+    ad.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
+    tl = sub.add_parser("tools", help="tools first: move apps built to hold your attention off page 1")
+    tl.add_argument("--list", action="store_true", help="only list the apps that count as pull apps")
+    tl.add_argument("--mark", nargs="+", metavar="ID", help="count these apps as pull apps")
+    tl.add_argument("--unmark", nargs="+", metavar="ID", help="these apps are tools after all")
+    tl.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
+    op = sub.add_parser("onepage", help="one page of the apps you use; everything else to the App Library")
+    op.add_argument("--count", type=int, help="how many apps and folders to keep (default: as many as fit)")
+    op.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
+    usage_opts(op, timed=False)
+    st = sub.add_parser("style", help="a whole-layout style: 'folders' (daily apps loose, then a page of folders) or 'rows' (a row per type)")
+    st.add_argument("kind", choices=["folders", "rows"])
+    st.add_argument("--verbs", action="store_true", help="name folders by what you do: Listen, Watch, Read, Shop, Pay")
+    st.add_argument("--all-pages", action="store_true", help="rows: include page 1 (left alone by default)")
+    st.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
+    usage_opts(st, timed=False)
     wi = sub.add_parser("widgets", help="which widgets earn their space and which would be worth adding (advice only)")
     wi.add_argument("--usage", choices=["mac", "device"], help="where usage comes from (default: device, then Mac)")
     br = sub.add_parser("bring", help="put apps you use a lot, but keep only in the App Library, back on a page")
@@ -409,7 +533,7 @@ def main() -> None:
     tm.add_argument("--work", metavar="9-17", help="work hours on weekdays (default 9-17)")
     fo = sub.add_parser("focus", help="arrange pages by time of use, to attach to Focus modes on the device")
     fo.add_argument("--all-pages", action="store_true", help="include page 1 (left alone by default)")
-    usage_opts(fo)
+    usage_opts(fo, style=False)
     ly = sub.add_parser("layouts", help="save the draft under a name, or load a saved layout into the draft")
     ls = ly.add_subparsers(dest="action", required=True)
     ls.add_parser("list")
