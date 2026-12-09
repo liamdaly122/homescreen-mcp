@@ -2359,10 +2359,31 @@ async function checkForUpdate(quiet) {
 
 async function showUpdate(u) {
   if (!u) { try { u = await api("/api/update"); } catch (e) { return toast(e.message, "error"); } }
-  const go = await modal({ title: `Version ${u.latest} is available`,
-    body: `You have ${u.current}. The download page opens in your browser: get the .dmg, open it and drag Homescreen to Applications, replacing the old one.`,
-    actions: [{ label: "Later", value: () => false }, { label: "Open download page", primary: true, value: () => true }] });
-  if (go) api("/api/open-release", {}).catch((e) => toast(e.message, "error"));
+  const can = u.install && u.install.ok && u.dmg;
+  const body = el("div");
+  if (can) {
+    body.appendChild(el("p", null, `You have ${u.current}. Homescreen can download version ${u.latest}, check it, and restart into it. Your drafts, backups and settings are kept.`));
+    if (V && V.loaded && V.diff.items_moved) body.appendChild(el("p", "note", "Your draft is saved and will be there after the restart."));
+  } else {
+    body.appendChild(el("p", null, `You have ${u.current}. The download page opens in your browser: get the .dmg, open it and drag Homescreen to Applications, replacing the old one.`));
+    if (u.install && u.install.why) body.appendChild(el("p", "note", u.install.why));
+  }
+  const go = await modal({ title: `Version ${u.latest} is available`, body, actions: can
+    ? [{ label: "Later", value: () => false }, { label: "Download page", value: () => "page" }, { label: "Install and restart", primary: true, value: () => "install" }]
+    : [{ label: "Later", value: () => false }, { label: "Open download page", primary: true, value: () => "page" }] });
+  if (go === "page") return api("/api/open-release", {}).catch((e) => toast(e.message, "error"));
+  if (go !== "install") return;
+  $("#busy-text").textContent = `Downloading version ${u.latest}…`;
+  $("#busy").hidden = false;
+  try {
+    await api("/api/update/install", {});
+    $("#busy-text").textContent = "Restarting Homescreen…";       // stays up: the app is about to quit
+  } catch (e) {
+    $("#busy").hidden = true;
+    const again = await modal({ title: "The update wasn't installed", body: `${String(e.message).replace(/[.\s]+$/, "")}. Nothing was changed. You can still get it from the download page.`,
+      actions: [{ label: "Close", value: () => false }, { label: "Open download page", primary: true, value: () => true }] });
+    if (again) api("/api/open-release", {}).catch((x) => toast(x.message, "error"));
+  }
 }
 
 // ---- wiring ------------------------------------------------------------------------------

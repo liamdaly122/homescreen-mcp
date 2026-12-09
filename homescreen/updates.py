@@ -31,7 +31,8 @@ def newer(latest: str, current: str = __version__) -> bool:
 
 
 def check(timeout: float = 8, fetch: Any = None) -> dict[str, Any]:
-    """{"current", "latest", "newer", "url", "dmg"}; "error" instead of latest when GitHub can't be reached."""
+    """{"current", "latest", "newer", "url", "dmg", "digest", "size"}; "error" instead of latest when
+    GitHub can't be reached. digest is the file's checksum as GitHub lists it ("sha256:...")."""
     out: dict[str, Any] = {"current": __version__, "url": RELEASES}
     try:
         if fetch is None:
@@ -44,7 +45,6 @@ def check(timeout: float = 8, fetch: Any = None) -> dict[str, Any]:
     except Exception as e:
         return {**out, "newer": False, "error": f"couldn't reach GitHub: {e}"}
     tag = str(data.get("tag_name") or "")
-    dmg = next((a.get("browser_download_url") for a in data.get("assets") or []
-                if str(a.get("name", "")).endswith(".dmg")), None)
+    asset = next((a for a in data.get("assets") or [] if str(a.get("name", "")).endswith(".dmg")), None) or {}
     return {**out, "latest": tag.lstrip("vV"), "newer": newer(tag), "url": data.get("html_url") or RELEASES,
-            "dmg": dmg}
+            "dmg": asset.get("browser_download_url"), "digest": asset.get("digest"), "size": asset.get("size")}

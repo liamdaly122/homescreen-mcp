@@ -7,6 +7,7 @@ Host header must be local, so other sites open in the browser can't drive it.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import subprocess
 import base64
@@ -399,7 +400,35 @@ async def get_update(request: Request) -> Response:
         return bad
     if _update is None or request.query_params.get("fresh") or _update.get("error"):
         _update = await asyncio.to_thread(updates.check)
-    return JSONResponse(_update)
+    from . import selfupdate
+    return JSONResponse({**_update, "install": selfupdate.can_install()})
+
+
+async def post_install_update(request: Request) -> Response:
+    """Download the newer release, check it, and swap it in once the app has quit. Only for the
+    Mac app, and only when the person clicks Install. The address comes from the update check
+    this server made itself, never from the page."""
+    if (bad := _guard(request)):
+        return bad
+    from . import selfupdate
+    rel = _update or {}
+    if not rel.get("newer") or not rel.get("dmg"):
+        return _err(LayoutError("there is no newer version to install; check for updates first"))
+    try:
+        res = await asyncio.to_thread(selfupdate.install, rel, DATA)
+    except selfupdate.UpdateError as e:
+        return _err(LayoutError(str(e)))
+    except Exception as e:
+        return _err(RuntimeError(f"the update couldn't be installed: {e}"), 502)
+
+    def quit_app() -> None:          # the script that swaps the app in is waiting for this
+        import signal
+        try:
+            os.kill(res["pid"], signal.SIGTERM)
+        except OSError:
+            pass
+    asyncio.get_running_loop().call_later(1.0, quit_app)
+    return JSONResponse({"ok": True, "version": res["version"]})
 
 
 async def post_open_release(request: Request) -> Response:
@@ -720,6 +749,7 @@ app = Starlette(routes=[
     Route("/api/wifi", wifi, methods=["GET", "POST"]),
     Route("/api/update", get_update),
     Route("/api/open-release", post_open_release, methods=["POST"]),
+    Route("/api/update/install", post_install_update, methods=["POST"]),
     Route("/api/op", post_op, methods=["POST"]),
     Route("/api/plan", post_plan, methods=["POST"]),
     Route("/api/read", post_read, methods=["POST"]),

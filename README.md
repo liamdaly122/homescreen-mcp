@@ -85,7 +85,7 @@ The menu keeps the five things most people want up front. Sorts, rows, Focus pag
 
 - **A guided tour on first run.** It asks what you want to do and walks only those parts of the editor, with a few steps you try yourself. Open it again from *⋯* › *Settings*.
 - **Help and Settings** live in the *⋯* menu, along with Backups, Reset and the update check.
-- **Update check.** Tells you when a newer release is on GitHub. It only runs when you click it, unless you turn on checking at launch.
+- **Updates in the app.** It tells you when a newer release is on GitHub (only when you click, unless you turn on checking at launch), and the Mac app can install it for you: it downloads the release, checks it, and restarts into it. Before anything is replaced it checks that the download comes from this project's releases, matches the checksum GitHub lists, is the Homescreen app at the version offered, has an intact signature, and is signed by the same developer as the copy you are running. If any check fails, nothing changes. Your drafts, backups and settings are kept.
 - **AI assistant (MCP):** 65 tools so Claude, Codex or any other MCP client can do what the editor does. See [Let an AI assistant arrange it](#let-an-ai-assistant-arrange-it).
 - **CLI** for scripting: `homescreen read | show | diff | preview | apply | reset | optimize | efficiency | bring | widgets | advice | onepage | style | tools | sort | group | tidy | times | focus | backups | restore | folder | pin | layouts | wifi | trends | cleanup | doctor | version | probe | ui`. The Organize menu is all there, so a full run is three commands:
 
@@ -278,12 +278,12 @@ It bundles the engine with PyInstaller, compiles the Swift shell in `macapp/Shel
 
 **Releasing.** `.github/workflows/release.yml` does the same build on a GitHub Mac runner. Set the version in `pyproject.toml`, then push a matching tag:
 ```bash
-git tag v1.8.2
+git tag v1.8.3
 ```
 ```bash
-git push origin v1.8.2
+git push origin v1.8.3
 ```
-The workflow runs the tests, builds `Homescreen-1.8.2.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.8.2` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
+The workflow runs the tests, builds `Homescreen-1.8.3.dmg` and attaches it to the GitHub Release for that tag, creating the release if there isn't one. Publishing a release with a new `v1.8.3` tag on the GitHub website triggers the same build. Running the workflow by hand from the Actions tab builds the DMG as a downloadable artifact without publishing a release.
 
 ```bash
 git clone https://github.com/liamdaly122/homescreen-mcp && cd homescreen-mcp
