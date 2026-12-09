@@ -401,7 +401,17 @@ async def get_update(request: Request) -> Response:
     if _update is None or request.query_params.get("fresh") or _update.get("error"):
         _update = await asyncio.to_thread(updates.check)
     from . import selfupdate
-    return JSONResponse({**_update, "install": selfupdate.can_install()})
+    return JSONResponse({**_update, "install": selfupdate.can_install(), "waiting": _waiting_update()})
+
+
+_staged_here = False     # an update staged by this run of the app, with its swap script waiting
+
+
+def _waiting_update() -> str | None:
+    """The version waiting to install when the app quits. Only one staged by this run counts: a
+    leftover from a run that never finished (a restart of the Mac, say) has no script behind it."""
+    from . import selfupdate
+    return selfupdate.waiting(DATA) if _staged_here else None
 
 
 async def post_install_update(request: Request) -> Response:
@@ -411,24 +421,44 @@ async def post_install_update(request: Request) -> Response:
     if (bad := _guard(request)):
         return bad
     from . import selfupdate
-    rel = _update or {}
-    if not rel.get("newer") or not rel.get("dmg"):
-        return _err(LayoutError("there is no newer version to install; check for updates first"))
-    try:
-        res = await asyncio.to_thread(selfupdate.install, rel, DATA)
-    except selfupdate.UpdateError as e:
-        return _err(LayoutError(str(e)))
-    except Exception as e:
-        return _err(RuntimeError(f"the update couldn't be installed: {e}"), 502)
+    body = await _json(request)
+    mode = "quit" if body.get("mode") == "quit" else "now"
+    pid = int(os.environ.get("HOMESCREEN_PARENT_PID") or 0)
 
     def quit_app() -> None:          # the script that swaps the app in is waiting for this
         import signal
         try:
-            os.kill(res["pid"], signal.SIGTERM)
+            os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
-    asyncio.get_running_loop().call_later(1.0, quit_app)
-    return JSONResponse({"ok": True, "version": res["version"]})
+
+    global _staged_here
+    ready = _waiting_update()
+    if ready and mode == "now":      # already downloaded and checked: just restart into it
+        try:
+            selfupdate.restart_now(DATA)
+        except selfupdate.UpdateError as e:
+            return _err(LayoutError(str(e)))
+        if pid > 1:
+            asyncio.get_running_loop().call_later(1.0, quit_app)
+        return JSONResponse({"ok": True, "version": ready, "mode": "now"})
+    rel = _update or {}
+    if not rel.get("newer") or not rel.get("dmg"):
+        return _err(LayoutError("there is no newer version to install; check for updates first"))
+    if ready:                        # one update at a time: this one installs first
+        return JSONResponse({"ok": True, "version": ready, "mode": "quit"})
+    try:
+        res = await asyncio.to_thread(selfupdate.install, rel, DATA, mode=mode)
+    except selfupdate.UpdateError as e:
+        return _err(LayoutError(str(e)))
+    except Exception as e:
+        return _err(RuntimeError(f"the update couldn't be installed: {e}"), 502)
+    pid = res["pid"]
+    if mode == "quit":
+        _staged_here = True
+    else:
+        asyncio.get_running_loop().call_later(1.0, quit_app)
+    return JSONResponse({"ok": True, "version": res["version"], "mode": mode})
 
 
 async def post_open_release(request: Request) -> Response:
@@ -594,7 +624,7 @@ async def post_op(request: Request) -> Response:
             s.unlock_all()
         elif name == "set_setting":
             key, value = args.get("key"), args.get("value")
-            if key in ("auto_update_check", "tour_done", "nudge", "top_free", "tools_first", "verb_folders"):
+            if key in ("auto_update_check", "auto_update", "tour_done", "nudge", "top_free", "tools_first", "verb_folders"):
                 s.set_setting(key, bool(value))
             elif key == "reach":         # which hand holds the phone, for thumb reach
                 if value not in ("off", "left", "right", "either"):

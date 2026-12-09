@@ -2348,9 +2348,22 @@ async function checkForUpdate(quiet) {
   let u;
   try { u = await api("/api/update" + (quiet ? "" : "?fresh=1")); } catch (e) { u = { error: e.message }; }
   const pill = $("#update-pill");
-  pill.hidden = !u.newer;
-  if (u.newer) pill.textContent = `Update: ${u.latest}`;
-  if (quiet) return u;
+  pill.hidden = !u.newer && !u.waiting;
+  if (u.waiting) pill.textContent = `${u.waiting} installs when you quit`;
+  else if (u.newer) pill.textContent = `Update: ${u.latest}`;
+  if (quiet) {
+    // "Install updates automatically": fetch and check it now, install it when the app is quit
+    const auto = V && V.settings && V.settings.auto_update;
+    if (auto && u.newer && u.dmg && u.install && u.install.ok && !u.waiting) {
+      try {
+        const r = await api("/api/update/install", { mode: "quit" });
+        u.waiting = r.version;
+        pill.hidden = false;
+        pill.textContent = `${r.version} installs when you quit`;
+      } catch (_) { /* it stays a normal "Update" pill: the person can still install by hand */ }
+    }
+    return u;
+  }
   if (u.error) { toast(`Couldn't check for updates: ${u.error}`, "error"); return u; }
   if (!u.newer) { toast(`You have the latest version (${u.current})`, "ok"); return u; }
   showUpdate(u);
@@ -2359,11 +2372,29 @@ async function checkForUpdate(quiet) {
 
 async function showUpdate(u) {
   if (!u) { try { u = await api("/api/update"); } catch (e) { return toast(e.message, "error"); } }
-  const can = u.install && u.install.ok && u.dmg;
   const body = el("div");
+  if (u.waiting) {      // downloaded and checked already, waiting for the app to be quit
+    body.appendChild(el("p", null, `Version ${u.waiting} is downloaded and checked. It installs by itself the next time you quit Homescreen. Restart now to use it straight away.`));
+    const now = await modal({ title: `Version ${u.waiting} is ready`, body,
+      actions: [{ label: "Later", value: () => false }, { label: "Restart now", primary: true, value: () => true }] });
+    if (!now) return;
+    $("#busy-text").textContent = "Restarting Homescreen…";
+    $("#busy").hidden = false;
+    try { await api("/api/update/install", { mode: "now" }); } catch (e) { $("#busy").hidden = true; toast(e.message, "error"); }
+    return;
+  }
+  const can = u.install && u.install.ok && u.dmg;
+  let autoBox = null;
   if (can) {
     body.appendChild(el("p", null, `You have ${u.current}. Homescreen can download version ${u.latest}, check it, and restart into it. Your drafts, backups and settings are kept.`));
     if (V && V.loaded && V.diff.items_moved) body.appendChild(el("p", "note", "Your draft is saved and will be there after the restart."));
+    if (!(V && V.settings && V.settings.auto_update)) {
+      const l = el("label", "opt");
+      autoBox = el("input");
+      autoBox.type = "checkbox";
+      l.append(autoBox, el("span", null, "Install future updates automatically, when I quit"));
+      body.appendChild(l);
+    }
   } else {
     body.appendChild(el("p", null, `You have ${u.current}. The download page opens in your browser: get the .dmg, open it and drag Homescreen to Applications, replacing the old one.`));
     if (u.install && u.install.why) body.appendChild(el("p", "note", u.install.why));
@@ -2371,6 +2402,7 @@ async function showUpdate(u) {
   const go = await modal({ title: `Version ${u.latest} is available`, body, actions: can
     ? [{ label: "Later", value: () => false }, { label: "Download page", value: () => "page" }, { label: "Install and restart", primary: true, value: () => "install" }]
     : [{ label: "Later", value: () => false }, { label: "Open download page", primary: true, value: () => "page" }] });
+  if (autoBox && autoBox.checked) await op("set_setting", { key: "auto_update", value: true }, true);
   if (go === "page") return api("/api/open-release", {}).catch((e) => toast(e.message, "error"));
   if (go !== "install") return;
   $("#busy-text").textContent = `Downloading version ${u.latest}…`;
@@ -2482,6 +2514,8 @@ function openHelp(start) {
       !(V && V.settings && V.settings.nudge === false), (v) => op("set_setting", { key: "nudge", value: v }, true));
     toggle("Check for updates at launch", "Only asks GitHub for the newest version number.",
       !!(V && V.settings && V.settings.auto_update_check), (v) => op("set_setting", { key: "auto_update_check", value: v }, true));
+    toggle("Install updates automatically", "Checks at launch, downloads a new version in the background, and installs it when you quit. The Mac app only.",
+      !!(V && V.settings && V.settings.auto_update), (v) => op("set_setting", { key: "auto_update", value: v }, true));
     const about = el("div", "about");
     const tour = el("button", null, "Take the tour");
     tour.onclick = () => { $("#modal-actions button").click(); window.Tour.welcome(); };
@@ -2631,7 +2665,7 @@ window.addEventListener("beforeunload", (e) => {
 
 api("/api/state").then(setView).catch((e) => { toast(e.message, "error"); setView({ loaded: false }); }).then(loadDevices)
   .then(() => {
-    if (V && V.settings && V.settings.auto_update_check) checkForUpdate(true);
+    if (V && V.settings && (V.settings.auto_update_check || V.settings.auto_update)) checkForUpdate(true);
     autoUsage();
     if (V && V.settings && !V.settings.tour_done && window.Tour) window.Tour.welcome();   // first run
   });

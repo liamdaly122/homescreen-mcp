@@ -16,12 +16,17 @@ What is checked before the running app is touched:
 Only then is a small script started that waits for the app to quit, moves the old app aside,
 copies the new one in (putting the old one back if that fails), and opens it.
 
+Two ways in. "Install and restart" does it at once. With "Install updates automatically" on,
+the new version is downloaded and checked in the background at launch and installed when the
+person next quits, so it never interrupts them.
+
 Homescreen installed another way (pipx, a checkout) is not touched: can_install says why not.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import plistlib
 import re
@@ -41,10 +46,19 @@ APP_NAME = "Homescreen.app"
 
 SWAP = """#!/bin/sh
 # Written by Homescreen to finish an update. Waits for the app to quit, swaps the new one in
-# (the old one goes back if the copy fails), then opens it.
-APP="$1"; NEW="$2"; PID="$3"
+# (the old one goes back if the copy fails), then opens it when asked to.
+#   MODE now   the app is quitting to update: give up waiting after half a minute, then reopen it
+#   MODE quit  install whenever the person next quits; reopen only if they asked to restart
+APP="$1"; NEW="$2"; PID="$3"; MODE="$4"
 i=0
-while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i+1)); done
+while kill -0 "$PID" 2>/dev/null; do
+  sleep 0.2; i=$((i+1))
+  if [ "$MODE" != quit ] && [ "$i" -ge 150 ]; then break; fi
+done
+[ -d "$NEW" ] || exit 0
+REOPEN="$(dirname "$NEW")/reopen"
+OPEN=no
+if [ "$MODE" != quit ] || [ -e "$REOPEN" ]; then OPEN=yes; fi
 OLD="$APP.previous"
 /bin/rm -rf "$OLD"
 if /bin/mv "$APP" "$OLD"; then
@@ -55,7 +69,8 @@ if /bin/mv "$APP" "$OLD"; then
     /bin/mv "$OLD" "$APP"
   fi
 fi
-/usr/bin/open "$APP"
+/bin/rm -f "$REOPEN" "$(dirname "$NEW")/ready.json"
+if [ "$OPEN" = yes ]; then /usr/bin/open "$APP"; fi
 """
 
 
@@ -182,21 +197,44 @@ def stage(release: dict[str, Any], work: Path, bundle: Path, *, run: Callable[..
             dmg.unlink()
 
 
-def swap_later(staged: Path, bundle: Path, pid: int, *, spawn: Callable[..., Any] = subprocess.Popen) -> None:
-    """Start the script that replaces `bundle` with `staged` once process `pid` (the app) has quit."""
+def swap_later(staged: Path, bundle: Path, pid: int, *, spawn: Callable[..., Any] = subprocess.Popen,
+               mode: str = "now") -> None:
+    """Start the script that replaces `bundle` with `staged` once process `pid` (the app) has
+    quit. mode 'now': the app is about to quit for this, and is reopened. mode 'quit': it waits
+    for the person to quit in their own time, and reopens only if restart_now() was called."""
     if bundle.name != APP_NAME or staged.name != APP_NAME or pid <= 1:
         raise UpdateError("won't replace anything but the Homescreen app")
+    if mode not in ("now", "quit"):
+        raise UpdateError("mode must be 'now' or 'quit'")
     script = staged.parent / "swap.sh"
     script.write_text(SWAP)
     script.chmod(0o700)
-    spawn(["/bin/sh", str(script), str(bundle), str(staged), str(pid)], stdin=subprocess.DEVNULL,
+    spawn(["/bin/sh", str(script), str(bundle), str(staged), str(pid), mode], stdin=subprocess.DEVNULL,
           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+
+def waiting(data_dir: Path) -> str | None:
+    """The version that is downloaded and waiting to be installed when the app quits, if any."""
+    work = Path(data_dir) / "update"
+    try:
+        v = json.loads((work / "ready.json").read_text()).get("version")
+    except Exception:
+        return None
+    return str(v) if v and (work / APP_NAME).is_dir() else None
+
+
+def restart_now(data_dir: Path) -> None:
+    """Ask the waiting swap to reopen the app once it has been replaced. The caller then quits the app."""
+    if not waiting(data_dir):
+        raise UpdateError("no update is waiting to be installed")
+    (Path(data_dir) / "update" / "reopen").write_text("1")
 
 
 def install(release: dict[str, Any], data_dir: Path, **kw: Any) -> dict[str, Any]:
     """Download, check and stage the release, and arrange for it to replace this app when it
-    quits. Returns {"ok": True, "version"}; the caller then quits the app. kw: run, download
-    and spawn stand-ins, and bundle / pid / current, for tests."""
+    quits. mode='now' (the default): the caller quits the app straight away and it reopens
+    updated. mode='quit': nothing visible happens; the swap waits for the person to quit.
+    kw: run, download and spawn stand-ins, and bundle / pid / current, for tests."""
     bundle = kw.pop("bundle", None) or app_bundle()
     ok = can_install(bundle, kw.pop("platform", None))
     if not ok["ok"]:
@@ -205,6 +243,10 @@ def install(release: dict[str, Any], data_dir: Path, **kw: Any) -> dict[str, Any
     if pid <= 1:
         raise UpdateError("the app that started this engine can't be found, so it can't be restarted")
     spawn = kw.pop("spawn", subprocess.Popen)
+    mode = kw.pop("mode", "now")
     staged = stage(release, Path(data_dir) / "update", bundle, **kw)
-    swap_later(staged, bundle, pid, spawn=spawn)
-    return {"ok": True, "version": str(release.get("latest") or ""), "pid": pid}
+    swap_later(staged, bundle, pid, spawn=spawn, mode=mode)
+    version = str(release.get("latest") or "")
+    if mode == "quit":
+        (staged.parent / "ready.json").write_text(json.dumps({"version": version}))
+    return {"ok": True, "version": version, "pid": pid, "mode": mode}

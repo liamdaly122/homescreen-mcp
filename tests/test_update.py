@@ -76,13 +76,14 @@ def test_a_good_update_is_staged_and_swapped_in_after_the_app_quits(tmp_path):
     spawned = []
     r = selfupdate.install(release(), tmp_path / "data", bundle=bundle, platform="darwin", pid=4321, current="1.0.0",
                            run=mac.run, download=mac.download, spawn=lambda cmd, **kw: spawned.append((cmd, kw)))
-    assert r == {"ok": True, "version": "9.9.0", "pid": 4321}
+    assert r == {"ok": True, "version": "9.9.0", "pid": 4321, "mode": "now"}
     staged = work / "Homescreen.app"
     assert plistlib.loads((staged / "Contents" / "Info.plist").read_bytes())["CFBundleShortVersionString"] == "9.9.0"
     assert mac.detached and not (work / "Homescreen.dmg").exists()                 # the image is put away and removed
     assert (bundle / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 1.0.0"   # not touched yet
     (cmd, kw), = spawned
-    assert cmd == ["/bin/sh", str(work / "swap.sh"), str(bundle), str(staged), "4321"] and kw["start_new_session"]
+    assert cmd == ["/bin/sh", str(work / "swap.sh"), str(bundle), str(staged), "4321", "now"] and kw["start_new_session"]
+    assert selfupdate.waiting(tmp_path / "data") is None                             # nothing "waiting": it happens at once
     script = (work / "swap.sh").read_text()
     assert 'kill -0 "$PID"' in script and '/usr/bin/ditto "$NEW" "$APP"' in script and '/usr/bin/open "$APP"' in script
     assert script.index('/bin/mv "$APP" "$OLD"') < script.index("ditto") < script.index('/bin/mv "$OLD" "$APP"')   # old one goes back on failure
@@ -105,15 +106,39 @@ def test_the_swap_script_really_replaces_the_app_and_puts_it_back_if_the_copy_fa
         t.chmod(0o755)
     sh = tmp_path / "swap.sh"
     sh.write_text(script)
-    subprocess.run(["/bin/sh", str(sh), str(app), str(new), "999999"], check=True, timeout=60)   # that pid isn't running
+    subprocess.run(["/bin/sh", str(sh), str(app), str(new), "999999", "now"], check=True, timeout=60)   # that pid isn't running
     assert (app / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 9.9.0"
     assert not new.exists() and not (tmp_path / "Homescreen.app.previous").exists() and log.read_text().strip() == str(app)
+    # installing on quit: swapped in, and NOT reopened, since the person chose to quit
+    new = make_app(tmp_path / "stage" / "Homescreen.app", "9.9.1")
+    (tmp_path / "stage" / "ready.json").write_text('{"version": "9.9.1"}')
+    log.unlink()
+    subprocess.run(["/bin/sh", str(sh), str(app), str(new), "999999", "quit"], check=True, timeout=60)
+    assert (app / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 9.9.1"
+    assert not log.exists() and not (tmp_path / "stage" / "ready.json").exists()
+    # ... unless they asked to restart into it
+    new = make_app(tmp_path / "stage" / "Homescreen.app", "9.9.2")
+    (tmp_path / "stage" / "reopen").write_text("1")
+    subprocess.run(["/bin/sh", str(sh), str(app), str(new), "999999", "quit"], check=True, timeout=60)
+    assert (app / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 9.9.2"
+    assert log.read_text().strip() == str(app) and not (tmp_path / "stage" / "reopen").exists()
+    # it really waits for the app to quit before touching it
+    import time
+    new = make_app(tmp_path / "stage" / "Homescreen.app", "9.9.3")
+    alive = subprocess.Popen(["sleep", "30"])
+    waiter = subprocess.Popen(["/bin/sh", str(sh), str(app), str(new), str(alive.pid), "quit"])
+    time.sleep(0.8)
+    assert waiter.poll() is None and (app / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 9.9.2"
+    alive.kill()
+    alive.wait()
+    waiter.wait(timeout=30)
+    assert (app / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 9.9.3"
     # the copy fails: the old app is back, untouched, and still opened
     new = make_app(tmp_path / "stage" / "Homescreen.app", "10.0.0")
     (tools / "ditto").write_text("#!/bin/sh\nexit 1\n")
     log.unlink()
-    subprocess.run(["/bin/sh", str(sh), str(app), str(new), "999999"], check=True, timeout=60)
-    assert (app / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 9.9.0"
+    subprocess.run(["/bin/sh", str(sh), str(app), str(new), "999999", "now"], check=True, timeout=60)
+    assert (app / "Contents" / "Resources" / "engine" / "engine").read_text() == "engine 9.9.3"
     assert not (tmp_path / "Homescreen.app.previous").exists() and log.read_text().strip() == str(app)
 
 
@@ -206,6 +231,44 @@ def test_the_update_check_carries_the_checksum_and_the_app_only_installs_what_it
     seen = {}
     monkeypatch.setattr(ui.os, "kill", lambda pid, sig: seen.update(pid=pid))
     from homescreen import selfupdate as su
-    monkeypatch.setattr(su, "install", lambda release, data: seen.update(url=release["dmg"]) or {"ok": True, "version": "99.0.0", "pid": 31337})
-    r = c.post("/api/update/install", json={"dmg": "https://evil.example/x.dmg"}, headers=h)
-    assert r.status_code == 200 and r.json() == {"ok": True, "version": "99.0.0"} and seen["url"] == URL
+    def fake_install(release, data, mode="now"):
+        seen.update(url=release["dmg"], mode=mode)
+        if mode == "quit":                              # what staging leaves behind
+            make_app(Path(data) / "update" / "Homescreen.app", "99.0.0")
+            (Path(data) / "update" / "ready.json").write_text('{"version": "99.0.0"}')
+        return {"ok": True, "version": "99.0.0", "pid": 31337, "mode": mode}
+    monkeypatch.setattr(su, "install", fake_install)
+    # automatic: staged quietly, the app is not quit, and the check now says it is waiting
+    r = c.post("/api/update/install", json={"mode": "quit", "dmg": "https://evil.example/x.dmg"}, headers=h)
+    assert r.status_code == 200 and r.json() == {"ok": True, "version": "99.0.0", "mode": "quit"} and seen["url"] == URL
+    assert "pid" not in seen and c.get("/api/update", headers=h).json()["waiting"] == "99.0.0"
+    seen.clear()
+    assert c.post("/api/update/install", json={"mode": "quit"}, headers=h).json()["mode"] == "quit" and seen == {}   # not staged twice
+    # "Restart now" uses what is waiting: no second download, the reopen flag is set, then the app is quit
+    monkeypatch.setenv("HOMESCREEN_PARENT_PID", "31337")
+    r = c.post("/api/update/install", json={"mode": "now"}, headers=h)
+    assert r.json() == {"ok": True, "version": "99.0.0", "mode": "now"} and "url" not in seen
+    assert (tmp_path / "data" / "update" / "reopen").exists()
+    # a leftover from a run that never finished is not reported as waiting
+    importlib.reload(ui)
+    monkeypatch.setattr(ui.updates, "check", lambda: u)
+    c2 = TestClient(ui.app, base_url="http://127.0.0.1")
+    assert c2.get("/api/update", headers={"X-Token": ui.TOKEN}).json()["waiting"] is None
+    assert c2.post("/api/op", json={"op": "set_setting", "args": {"key": "auto_update", "value": True}},
+                   headers={"X-Token": ui.TOKEN}).json()["settings"]["auto_update"] is True
+
+
+def test_waiting_and_restart_now(tmp_path):
+    data = tmp_path / "data"
+    assert selfupdate.waiting(data) is None
+    with pytest.raises(UpdateError, match="no update is waiting"):
+        selfupdate.restart_now(data)
+    bundle, mac, work = setup(tmp_path)
+    spawned = []
+    r = selfupdate.install(release(), data, bundle=bundle, platform="darwin", pid=4321, current="1.0.0", mode="quit",
+                           run=mac.run, download=mac.download, spawn=lambda cmd, **kw: spawned.append(cmd))
+    assert r["mode"] == "quit" and spawned[0][-1] == "quit" and selfupdate.waiting(data) == "9.9.0"
+    selfupdate.restart_now(data)
+    assert (work / "reopen").read_text() == "1"
+    with pytest.raises(UpdateError, match="mode"):
+        selfupdate.swap_later(work / "Homescreen.app", bundle, 55, spawn=lambda *a, **k: None, mode="whenever")
